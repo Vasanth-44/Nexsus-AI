@@ -104,3 +104,33 @@ def update_project(
     conn.close()
 
     return get_progress(user_id)
+
+
+def delete_skill(user_id: str, skill: str):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "DELETE FROM skills WHERE user_id = ? AND skill = ?",
+        (user_id, skill),
+    )
+
+    conn.commit()
+    conn.close()
+
+    return get_progress(user_id)
+
+
+def delete_project(user_id: str, project: str):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "DELETE FROM projects WHERE user_id = ? AND project = ?",
+        (user_id, project),
+    )
+
+    conn.commit()
+    conn.close()
+
+    return get_progress(user_id)

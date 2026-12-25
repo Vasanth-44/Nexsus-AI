@@ -1,65 +1,76 @@
-from fastapi import FastAPI
+import os
 
-from app.models.schemas import RoadmapRequest, NexusResponse
-from app.agents.graph import graph
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.routes.auth import router as auth_router
+from app.routes.career import router as career_router
+from app.routes.documents import router as documents_router
 from app.routes.nexus import router as nexus_router
 from app.routes.progress import router as progress_router
-from app.services.database import init_db
-from app.routes.documents import router as documents_router
-from app.routes.career import router as career_router
-
-app = FastAPI(
-    title="NEXUS AI"
-)
+from app.routes.roadmap import router as roadmap_router
+from app.services.database import check_db_health, init_db
+from app.services.llm import LLMConfigurationError
 
 
-init_db()
+def get_allowed_origins() -> list[str]:
+    cors_origins_env = os.getenv("CORS_ORIGINS", "*").strip()
+    if cors_origins_env == "*" or not cors_origins_env:
+        return ["*"]
+    return [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
 
 
-app.include_router(
-    nexus_router,
-    prefix="/nexus"
-)
+def create_app() -> FastAPI:
+    application = FastAPI(title="NEXUS AI")
 
-app.include_router(
-    progress_router
-)
-
-app.include_router(
-    documents_router
-)
-app.include_router(
-    career_router
-)
-
-@app.get("/")
-def root():
-    return {"message": "NEXUS AI is running"}
-
-
-@app.post("/roadmap", response_model=NexusResponse)
-def generate_roadmap(request: RoadmapRequest):
-
-    result = graph.invoke({
-        "goal": request.goal,
-        "skills": request.skills,
-        "experience": request.experience,
-        "available_time": request.available_time,
-        "duration": request.duration,
-    })
-
-    return NexusResponse(
-        goal=result["goal"],
-        current_level=result["current_level"],
-        skill_gaps=result["skill_gaps"],
-        roadmap=result["roadmap"],
-        projects=result["projects"],
-        next_steps=result["next_steps"],
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=get_allowed_origins(),
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
 
+    init_db()
 
-app.include_router(
-    nexus_router,
-    prefix="/nexus",
-    tags=["NEXUS Agent"]
-)
+    @application.exception_handler(LLMConfigurationError)
+    async def llm_config_exception_handler(request: Request, exc: LLMConfigurationError):
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    application.include_router(auth_router)
+    application.include_router(
+        nexus_router,
+        prefix="/nexus",
+        tags=["NEXUS Agent"],
+    )
+    application.include_router(progress_router)
+    application.include_router(documents_router)
+    application.include_router(career_router)
+    application.include_router(roadmap_router)
+
+    @application.get("/")
+    def root():
+        return {"message": "NEXUS AI is running"}
+
+    @application.get("/health")
+    def health_check():
+        db_ok = check_db_health()
+        llm_configured = bool(
+            (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
+        )
+        tavily_configured = bool((os.getenv("TAVILY_API_KEY") or "").strip())
+        payload = {
+            "status": "ok" if db_ok else "degraded",
+            "database": "connected" if db_ok else "error",
+            "llm_configured": llm_configured,
+            "tavily_configured": tavily_configured,
+        }
+        if not db_ok:
+            return JSONResponse(status_code=503, content=payload)
+        return payload
+
+    return application
+
+
+app = create_app()

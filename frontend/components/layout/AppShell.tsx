@@ -1,14 +1,41 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Header } from "@/components/layout/Header";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Button } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
+
+const PUBLIC_ROUTES = new Set(["/login", "/register"]);
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { user, loading } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const isPublicRoute = PUBLIC_ROUTES.has(pathname);
+
+  useEffect(() => {
+    if (!loading && !user && !isPublicRoute) {
+      router.replace("/login");
+    }
+  }, [isPublicRoute, loading, router, user]);
+
+  if (isPublicRoute) {
+    return <>{children}</>;
+  }
+
+  if (loading || !user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6">
+        <Spinner label="Loading workspace" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background text-foreground">

@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Bot, ChevronRight, Settings, Sparkles } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Bot, ChevronRight, LogOut, Sparkles } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { navigationItems, productStats } from "@/components/layout/navigation";
-import { useUserId } from "@/hooks/useUserId";
 import { cn } from "@/lib/utils";
 
 type SidebarProps = {
@@ -13,7 +13,17 @@ type SidebarProps = {
 
 export function Sidebar({ onNavigate }: SidebarProps) {
   const pathname = usePathname();
-  const { userId } = useUserId();
+  const router = useRouter();
+  const { user, logout } = useAuth();
+
+  const displayName = user?.full_name || user?.email || "NEXUS User";
+  const initials = displayName.slice(0, 2).toUpperCase();
+
+  const handleLogout = () => {
+    logout();
+    onNavigate?.();
+    router.replace("/login");
+  };
 
   return (
     <aside className="flex h-full min-h-0 flex-col border-r border-border/70 bg-panel/[0.72] px-4 py-4 backdrop-blur-xl">
@@ -76,20 +86,21 @@ export function Sidebar({ onNavigate }: SidebarProps) {
       <div className="mt-4 border-t border-border/60 pt-4">
         <div className="flex items-center gap-3 rounded-lg bg-muted/50 p-3">
           <div className="grid size-10 shrink-0 place-items-center rounded-full border border-border bg-panel text-sm font-semibold text-accent">
-            {userId.slice(0, 2).toUpperCase()}
+            {initials}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium text-foreground">NEXUS User</div>
-            <div className="truncate text-xs text-muted-foreground">{userId}</div>
+            <div className="truncate text-sm font-medium text-foreground">{displayName}</div>
+            <div className="truncate text-xs text-muted-foreground">{user?.email}</div>
           </div>
-          <Link
-            href="/settings"
-            onClick={onNavigate}
-            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground"
-            aria-label="Open settings"
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-danger"
+            aria-label="Sign out"
+            title="Sign out"
           >
-            <Settings className="size-4" aria-hidden="true" />
-          </Link>
+            <LogOut className="size-4" aria-hidden="true" />
+          </button>
         </div>
       </div>
     </aside>

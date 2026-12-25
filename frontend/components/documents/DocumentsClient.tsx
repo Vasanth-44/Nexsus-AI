@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { CheckCircle2, FileText, Search, UploadCloud } from "lucide-react";
-import { askNexus, uploadDocument } from "@/lib/api";
+import { CheckCircle2, FileText, Search, Trash2, UploadCloud } from "lucide-react";
+import { askNexus, deleteDocument, listDocuments, uploadDocument } from "@/lib/api";
 import type { UploadedDocumentRecord } from "@/lib/types";
-import { addUploadedDocument, createId, getThreadId, getUploadedDocuments } from "@/lib/storage";
+import {
+  addUploadedDocument,
+  createId,
+  getThreadId,
+  getUploadedDocuments,
+  removeUploadedDocument,
+  replaceUserDocuments
+} from "@/lib/storage";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -30,11 +37,22 @@ export function DocumentsClient() {
   const [answer, setAnswer] = useState("");
   const [answerLoading, setAnswerLoading] = useState(false);
   const [answerError, setAnswerError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    setDocuments(getUploadedDocuments(userId));
+  const loadDocuments = useCallback(async () => {
+    try {
+      const remoteDocs = await listDocuments(userId);
+      replaceUserDocuments(userId, remoteDocs);
+      setDocuments(remoteDocs);
+    } catch {
+      setDocuments(getUploadedDocuments(userId));
+    }
   }, [userId]);
+
+  useEffect(() => {
+    void loadDocuments();
+  }, [loadDocuments]);
 
   const validateFile = (file: File) => {
     const lowerName = file.name.toLowerCase();
@@ -82,16 +100,16 @@ export function DocumentsClient() {
     try {
       const response = await uploadDocument(userId, selectedFile);
       const record: UploadedDocumentRecord = {
-        id: createId("document"),
-        userId,
+        id: response.id ?? createId("document"),
+        userId: response.user_id ?? userId,
         filename: response.filename,
-        size: selectedFile.size,
+        size: response.size ?? selectedFile.size,
         chunks: response.chunks,
-        uploadedAt: new Date().toISOString()
+        uploadedAt: response.uploaded_at ?? new Date().toISOString()
       };
 
       addUploadedDocument(record);
-      setDocuments(getUploadedDocuments(userId));
+      await loadDocuments();
       setUploadSuccess(`${response.chunks} knowledge chunks created`);
       setSelectedFile(null);
       showToast({
@@ -110,6 +128,32 @@ export function DocumentsClient() {
       });
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDelete = async (doc: UploadedDocumentRecord) => {
+    if (deletingId) {
+      return;
+    }
+
+    setDeletingId(doc.id);
+    try {
+      await deleteDocument(userId, doc.id);
+      removeUploadedDocument(userId, doc.id);
+      setDocuments((current) => current.filter((item) => item.id !== doc.id));
+      showToast({
+        title: "Document removed",
+        description: `${doc.filename} and its vector chunks were deleted.`,
+        type: "success"
+      });
+    } catch (error) {
+      showToast({
+        title: "Delete failed",
+        description: error instanceof Error ? error.message : "Unable to delete document.",
+        type: "error"
+      });
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -246,27 +290,39 @@ export function DocumentsClient() {
         <Card>
           <CardHeader>
             <h3 className="font-semibold text-foreground">Uploaded Documents</h3>
-            <p className="mt-1 text-sm text-muted-foreground">Tracked on this device for the current user ID.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Synced with backend knowledge base for the current user ID.</p>
           </CardHeader>
           <CardBody>
             {documents.length > 0 ? (
               <div className="space-y-3">
                 {documents.map((document) => (
                   <div key={document.id} className="rounded-lg border border-border bg-muted/35 p-3">
-                    <div className="flex items-start gap-3">
-                      <FileText className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-foreground">{document.filename}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {formatFileSize(document.size)} · {document.chunks} chunks
-                        </p>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <FileText className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-foreground">{document.filename}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {formatFileSize(document.size)} · {document.chunks} chunks
+                          </p>
+                        </div>
                       </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="size-8 p-0 text-muted-foreground hover:text-danger"
+                        disabled={deletingId === document.id}
+                        onClick={() => void handleDelete(document)}
+                        aria-label={`Delete ${document.filename}`}
+                      >
+                        <Trash2 className="size-4" aria-hidden="true" />
+                      </Button>
                     </div>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">No uploaded documents tracked in this browser.</p>
+              <p className="text-sm text-muted-foreground">No uploaded documents found for this user.</p>
             )}
           </CardBody>
         </Card>

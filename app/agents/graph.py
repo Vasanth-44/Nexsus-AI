@@ -1,6 +1,8 @@
 from typing import TypedDict
-from langgraph.graph import StateGraph, START, END
-from app.agents.nodes import goal_analyzer, skill_gap_analyzer, roadmap_generator
+
+from langgraph.graph import END, START, StateGraph
+
+from app.agents.nodes import goal_analyzer, roadmap_generator, skill_gap_analyzer
 
 
 class NexusState(TypedDict):
@@ -12,6 +14,7 @@ class NexusState(TypedDict):
     current_level: str
     skill_gaps: list[str]
     roadmap: list[str]
+    phases: list[dict]
     projects: list[str]
     next_steps: list[str]
 

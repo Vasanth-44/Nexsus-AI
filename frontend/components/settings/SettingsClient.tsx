@@ -1,16 +1,16 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
-import { CheckCircle2, Monitor, Moon, RefreshCw, Settings, Sun, UserRound, WifiOff } from "lucide-react";
+import { CheckCircle2, LogOut, Monitor, Moon, RefreshCw, Settings, Sun, UserRound, WifiOff } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { checkApiHealth } from "@/lib/api";
-import type { ThemePreference } from "@/lib/types";
+import type { HealthResponse, ThemePreference } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
 import { useTheme } from "@/components/ui/ThemeProvider";
-import { useToast } from "@/components/ui/Toast";
-import { useUserId } from "@/hooks/useUserId";
 import { cn } from "@/lib/utils";
 
 type ApiStatus = "checking" | "connected" | "offline";
@@ -26,40 +26,29 @@ const themeOptions: Array<{
 ];
 
 export function SettingsClient() {
-  const { userId, setUserId } = useUserId();
+  const router = useRouter();
+  const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
-  const { showToast } = useToast();
-  const [draftUserId, setDraftUserId] = useState(userId);
   const [apiStatus, setApiStatus] = useState<ApiStatus>("checking");
+  const [healthInfo, setHealthInfo] = useState<HealthResponse | null>(null);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
   const refreshStatus = async () => {
     setApiStatus("checking");
 
     try {
-      await checkApiHealth();
+      const health = await checkApiHealth();
       setApiStatus("connected");
+      setHealthInfo(health);
     } catch {
       setApiStatus("offline");
+      setHealthInfo(null);
     }
   };
 
   useEffect(() => {
-    setDraftUserId(userId);
-  }, [userId]);
-
-  useEffect(() => {
     void refreshStatus();
   }, []);
-
-  const saveProfile = () => {
-    setUserId(draftUserId);
-    showToast({
-      title: "Profile updated",
-      description: "NEXUS AI will use the new user ID for future requests.",
-      type: "success"
-    });
-  };
 
   return (
     <div className="space-y-6">
@@ -76,7 +65,7 @@ export function SettingsClient() {
           <div>
             <h2 className="text-2xl font-semibold text-foreground sm:text-3xl">Settings</h2>
             <p className="mt-2 max-w-2xl text-muted-foreground">
-              Manage your local profile, backend connection, and workspace appearance.
+              Review your authenticated account, backend health, and workspace appearance.
             </p>
           </div>
         </div>
@@ -87,21 +76,31 @@ export function SettingsClient() {
           <CardHeader>
             <div className="flex items-center gap-3">
               <UserRound className="size-5 text-accent" aria-hidden="true" />
-              <h3 className="font-semibold text-foreground">Profile</h3>
+              <h3 className="font-semibold text-foreground">Authenticated Account</h3>
             </div>
           </CardHeader>
-          <CardBody>
-            <label htmlFor="user-id" className="text-sm font-medium text-foreground">
-              User ID
-            </label>
-            <input
-              id="user-id"
-              value={draftUserId}
-              onChange={(event) => setDraftUserId(event.target.value)}
-              className="mt-2 h-11 w-full rounded-lg border border-border bg-background/70 px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground"
-            />
-            <Button className="mt-4" onClick={saveProfile} disabled={!draftUserId.trim()}>
-              Save User ID
+          <CardBody className="space-y-3">
+            <div className="rounded-lg border border-border bg-muted/35 p-3">
+              <p className="text-xs text-muted-foreground">Name</p>
+              <p className="mt-1 text-sm font-medium text-foreground">{user?.full_name || "—"}</p>
+            </div>
+            <div className="rounded-lg border border-border bg-muted/35 p-3">
+              <p className="text-xs text-muted-foreground">Email</p>
+              <p className="mt-1 truncate text-sm font-medium text-foreground">{user?.email}</p>
+            </div>
+            <div className="rounded-lg border border-border bg-muted/35 p-3">
+              <p className="text-xs text-muted-foreground">Account ID (JWT verified)</p>
+              <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{user?.id}</p>
+            </div>
+            <Button
+              variant="danger"
+              onClick={() => {
+                logout();
+                router.replace("/login");
+              }}
+              icon={<LogOut className="size-4" aria-hidden="true" />}
+            >
+              Sign Out
             </Button>
           </CardBody>
         </Card>
@@ -120,9 +119,9 @@ export function SettingsClient() {
             </div>
           </CardHeader>
           <CardBody>
-            <div className="rounded-lg border border-border bg-muted/35 p-3">
+            <div className="space-y-2 rounded-lg border border-border bg-muted/35 p-3">
               <p className="text-sm text-muted-foreground">API Status</p>
-              <div className="mt-2 flex items-center gap-2">
+              <div className="flex items-center gap-2">
                 {apiStatus === "checking" ? (
                   <Spinner label="Checking" />
                 ) : (
@@ -132,10 +131,20 @@ export function SettingsClient() {
                       apiStatus === "connected" ? "text-success" : "text-danger"
                     )}
                   >
-                    {apiStatus === "connected" ? "Connected" : "Offline"}
+                    {apiStatus === "connected"
+                      ? healthInfo?.database && healthInfo.database !== "unknown"
+                        ? `Connected (DB: ${healthInfo.database})`
+                        : "Connected"
+                      : "Offline"}
                   </span>
                 )}
               </div>
+              {healthInfo && apiStatus === "connected" ? (
+                <div className="pt-1 text-xs text-muted-foreground">
+                  Gemini: {healthInfo.llm_configured ? "Configured" : "Missing key"} · Tavily:{" "}
+                  {healthInfo.tavily_configured ? "Configured" : "Missing key"}
+                </div>
+              ) : null}
             </div>
             <p className="mt-3 break-all text-xs text-muted-foreground">{apiUrl}</p>
             <Button

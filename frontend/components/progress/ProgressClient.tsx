@@ -2,8 +2,8 @@
 
 import { type FormEvent, type ReactNode, useState } from "react";
 import { motion } from "framer-motion";
-import { BarChart3, CheckCircle2, FolderKanban, Plus, Target } from "lucide-react";
-import { updateProject, updateSkill } from "@/lib/api";
+import { BarChart3, CheckCircle2, FolderKanban, Plus, Target, Trash2 } from "lucide-react";
+import { deleteProject, deleteSkill, updateProject, updateSkill } from "@/lib/api";
 import type { ProgressStatus } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
@@ -11,7 +11,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/components/ui/Toast";
-import { useProgress } from "@/hooks/useProgress";
+import { requestProgressRefresh, useProgress } from "@/hooks/useProgress";
 import { clampProgress, statusLabel } from "@/lib/utils";
 
 const statuses: ProgressStatus[] = ["not_started", "in_progress", "completed"];
@@ -27,6 +27,7 @@ export function ProgressClient() {
   const [projectStatus, setProjectStatus] = useState<ProgressStatus>("in_progress");
   const [savingSkill, setSavingSkill] = useState(false);
   const [savingProject, setSavingProject] = useState(false);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
   const saveSkill = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -85,6 +86,52 @@ export function ProgressClient() {
       });
     } finally {
       setSavingProject(false);
+    }
+  };
+
+  const removeSkill = async (skill: string) => {
+    const key = `skill:${skill}`;
+    setDeletingKey(key);
+    try {
+      const result = await deleteSkill(userId, skill);
+      setProgress(result);
+      requestProgressRefresh();
+      showToast({
+        title: "Skill removed",
+        description: `${skill} was removed from your progress.`,
+        type: "success"
+      });
+    } catch {
+      showToast({
+        title: "Delete failed",
+        description: "Please check that the NEXUS AI backend is running.",
+        type: "error"
+      });
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
+  const removeProject = async (project: string) => {
+    const key = `project:${project}`;
+    setDeletingKey(key);
+    try {
+      const result = await deleteProject(userId, project);
+      setProgress(result);
+      requestProgressRefresh();
+      showToast({
+        title: "Project removed",
+        description: `${project} was removed from your progress.`,
+        type: "success"
+      });
+    } catch {
+      showToast({
+        title: "Delete failed",
+        description: "Please check that the NEXUS AI backend is running.",
+        type: "error"
+      });
+    } finally {
+      setDeletingKey(null);
     }
   };
 
@@ -157,8 +204,10 @@ export function ProgressClient() {
             title="Skills"
             icon={<Target className="size-5 text-accent" aria-hidden="true" />}
             emptyText="No skills tracked yet."
+            deletingKey={deletingKey}
+            onDelete={(name) => void removeSkill(name)}
             items={skills.map((skill) => ({
-              key: skill.skill,
+              key: `skill:${skill.skill}`,
               name: skill.skill,
               progress: skill.progress,
               status: skill.status
@@ -168,8 +217,10 @@ export function ProgressClient() {
             title="Projects"
             icon={<FolderKanban className="size-5 text-warning" aria-hidden="true" />}
             emptyText="No projects tracked yet."
+            deletingKey={deletingKey}
+            onDelete={(name) => void removeProject(name)}
             items={projects.map((project) => ({
-              key: project.project,
+              key: `project:${project.project}`,
               name: project.project,
               progress: project.progress,
               status: project.status
@@ -279,12 +330,16 @@ function ProgressList({
   title,
   icon,
   emptyText,
-  items
+  items,
+  deletingKey,
+  onDelete
 }: {
   title: string;
   icon: ReactNode;
   emptyText: string;
   items: Array<{ key: string; name: string; progress: number; status: string }>;
+  deletingKey: string | null;
+  onDelete: (name: string) => void;
 }) {
   return (
     <Card>
@@ -304,7 +359,19 @@ function ProgressList({
                     <h4 className="truncate font-medium text-foreground">{item.name}</h4>
                     <p className="text-sm text-muted-foreground">{statusLabel(item.status)}</p>
                   </div>
-                  <span className="text-sm font-medium text-foreground">{clampProgress(item.progress)}%</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium text-foreground">{clampProgress(item.progress)}%</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="size-8 p-0 text-muted-foreground hover:text-danger"
+                      disabled={deletingKey === item.key}
+                      onClick={() => onDelete(item.name)}
+                      aria-label={`Delete ${item.name}`}
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </Button>
+                  </div>
                 </div>
                 <ProgressBar value={item.progress} tone={item.status === "completed" ? "success" : "accent"} />
               </div>

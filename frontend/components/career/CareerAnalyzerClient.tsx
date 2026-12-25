@@ -12,9 +12,9 @@ import {
   Target,
   TriangleAlert
 } from "lucide-react";
-import { analyzeCareer } from "@/lib/api";
+import { analyzeCareer, listDocuments } from "@/lib/api";
 import type { CareerAnalysis, UploadedDocumentRecord } from "@/lib/types";
-import { getUploadedDocuments } from "@/lib/storage";
+import { getUploadedDocuments, replaceUserDocuments } from "@/lib/storage";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { CircularScore } from "@/components/ui/CircularScore";
@@ -34,7 +34,20 @@ export function CareerAnalyzerClient() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDocuments(getUploadedDocuments(userId));
+    let active = true;
+    listDocuments(userId)
+      .then((remoteDocs) => {
+        if (!active) return;
+        replaceUserDocuments(userId, remoteDocs);
+        setDocuments(remoteDocs);
+      })
+      .catch(() => {
+        if (!active) return;
+        setDocuments(getUploadedDocuments(userId));
+      });
+    return () => {
+      active = false;
+    };
   }, [userId]);
 
   const handleAnalyze = async () => {

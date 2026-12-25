@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Menu, Settings, UserRound } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { LogOut, Menu, Settings, UserRound } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui/Button";
 import { getRouteDescription, getRouteLabel } from "@/components/layout/navigation";
-import { useUserId } from "@/hooks/useUserId";
 
 type HeaderProps = {
   onMenuClick: () => void;
@@ -13,7 +13,8 @@ type HeaderProps = {
 
 export function Header({ onMenuClick }: HeaderProps) {
   const pathname = usePathname();
-  const { userId } = useUserId();
+  const router = useRouter();
+  const { user, logout } = useAuth();
 
   return (
     <header className="sticky top-0 z-30 border-b border-border/70 bg-background/78 backdrop-blur-xl">
@@ -37,7 +38,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         <div className="flex items-center gap-2">
           <div className="hidden items-center gap-2 rounded-lg border border-border/70 bg-panel/[0.72] px-3 py-2 text-sm text-muted-foreground md:flex">
             <UserRound className="size-4 text-accent" aria-hidden="true" />
-            <span className="max-w-36 truncate">{userId}</span>
+            <span className="max-w-44 truncate">{user?.full_name || user?.email}</span>
           </div>
           <Link
             href="/settings"
@@ -46,6 +47,19 @@ export function Header({ onMenuClick }: HeaderProps) {
           >
             <Settings className="size-5" aria-hidden="true" />
           </Link>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="size-10 p-0 text-muted-foreground hover:text-danger"
+            onClick={() => {
+              logout();
+              router.replace("/login");
+            }}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            <LogOut className="size-4" aria-hidden="true" />
+          </Button>
         </div>
       </div>
     </header>

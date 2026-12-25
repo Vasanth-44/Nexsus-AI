@@ -1,17 +1,11 @@
-from app.services.llm import llm
 from app.models.schemas import CareerAnalysis
-
-
-structured_llm = llm.with_structured_output(
-    CareerAnalysis
-)
+from app.services.llm import get_structured_llm
 
 
 def analyze_career(
     job_description: str,
-    resume_context: str
+    resume_context: str,
 ) -> CareerAnalysis:
-
     prompt = f"""
 You are the Career Analysis Agent of NEXUS AI.
 
@@ -40,8 +34,5 @@ Rules:
 9. If information is missing, say so rather than assuming it.
 """
 
-    response = structured_llm.invoke(
-        prompt
-    )
-
-    return response
+    structured_llm = get_structured_llm(CareerAnalysis)
+    return structured_llm.invoke(prompt)

@@ -1,8 +1,12 @@
-from app.services.llm import llm, extract_text
+from app.services.llm import extract_text, llm
 
 
-def career_agent(user_input: str, progress, rag_context: str) -> str:
-
+def career_agent(
+    user_input: str,
+    progress,
+    rag_context: str,
+    history: str = "",
+) -> str:
     skills = [
         f"{skill.skill}: {skill.progress}% ({skill.status})"
         for skill in progress.skills
@@ -16,6 +20,9 @@ def career_agent(user_input: str, progress, rag_context: str) -> str:
     prompt = f"""
 You are the Career Agent of NEXUS AI.
 
+Previous conversation:
+{history if history else "No previous conversation."}
+
 User request:
 {user_input}
 
@@ -28,7 +35,7 @@ Current projects:
 Relevant uploaded-document context:
 {rag_context if rag_context else "No relevant document context found."}
 
-Use the uploaded documents when relevant, especially resumes
+Use the conversation history and uploaded documents when relevant, especially resumes
 or job descriptions.
 
 Provide:
@@ -46,5 +53,4 @@ Keep the advice practical and concise.
 """
 
     response = llm.invoke(prompt)
-
     return extract_text(response)

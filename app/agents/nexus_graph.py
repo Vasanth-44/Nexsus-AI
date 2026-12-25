@@ -1,28 +1,25 @@
-from typing import TypedDict, Annotated
+from typing import Annotated, TypedDict
 
-from langchain_core.messages import BaseMessage
-from langgraph.graph import StateGraph, START, END
-from langgraph.graph.message import add_messages
+from langchain_core.messages import AIMessage, BaseMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
 
-from app.services.llm import llm, extract_text
-
+from app.agents.career_agent import career_agent
+from app.agents.learning_agent import learning_agent
+from app.agents.progress_agent import detect_progress_update, is_progress_message
 from app.agents.research_agent import research_agent
 from app.agents.roadmap_agent import roadmap_agent
-from app.agents.learning_agent import learning_agent
-from app.agents.career_agent import career_agent
-from app.agents.progress_agent import detect_progress_update
-from app.services.progress_store import update_skill, update_project
-from app.services.rag_service import retrieve_context
 from app.models.progress import UserProgress
-from app.services.progress_store import get_progress
+from app.services.llm import LLMConfigurationError, extract_text, llm
+from app.services.progress_store import get_progress, update_project, update_skill
+from app.services.rag_service import retrieve_context
 
 
 class NexusState(TypedDict):
     user_input: str
     user_id: str
-    mmessages: Annotated[list[BaseMessage], add_messages]
+    messages: Annotated[list[BaseMessage], add_messages]
     progress: UserProgress
     rag_context: str
     agent_type: str
@@ -31,10 +28,8 @@ class NexusState(TypedDict):
 
 def memory_node(state: NexusState):
     progress = get_progress(state["user_id"])
+    return {"progress": progress}
 
-    return {
-        "progress": progress
-    }
 
 def get_conversation_history(state: NexusState) -> str:
     return "\n".join(
@@ -43,11 +38,17 @@ def get_conversation_history(state: NexusState) -> str:
         if hasattr(message, "content")
     )
 
-def progress_node(state: NexusState):
 
-    update = detect_progress_update(
-        state["user_input"]
-    )
+def progress_node(state: NexusState):
+    if not is_progress_message(state["user_input"]):
+        return {}
+
+    try:
+        update = detect_progress_update(state["user_input"])
+    except LLMConfigurationError:
+        raise
+    except Exception:
+        return {}
 
     if update is None:
         return {}
@@ -57,24 +58,32 @@ def progress_node(state: NexusState):
             user_id=state["user_id"],
             skill=update.name,
             progress=update.progress,
-            status=update.status
+            status=update.status,
         )
-
     elif update.type == "project":
         update_project(
             user_id=state["user_id"],
             project=update.name,
             progress=update.progress,
-            status=update.status
+            status=update.status,
         )
 
-    return {
-        "progress": get_progress(state["user_id"])
-    }
+    return {"progress": get_progress(state["user_id"])}
+
+
+def _keyword_route_fallback(user_input: str) -> str:
+    text = user_input.lower()
+    if any(k in text for k in ["latest", "research", "trend", "docs", "documentation", "news"]):
+        return "research"
+    if any(k in text for k in ["resume", "job", "internship", "interview", "career"]):
+        return "career"
+    if any(k in text for k in ["learn", "teach", "explain", "study", "concept", "tutorial"]):
+        return "learning"
+    return "roadmap"
+
 
 def router_node(state: NexusState):
     user_input = state["user_input"]
-
     history = get_conversation_history(state)
 
     prompt = f"""
@@ -107,26 +116,21 @@ learning
 roadmap
 """
 
-    response = llm.invoke(prompt)
+    try:
+        response = llm.invoke(prompt)
+        agent_type = extract_text(response).lower()
+    except LLMConfigurationError:
+        raise
+    except Exception:
+        agent_type = _keyword_route_fallback(user_input)
 
-    raw = response.content
-    agent_type = extract_text(response).lower()
+    if agent_type not in ["research", "career", "learning", "roadmap"]:
+        agent_type = _keyword_route_fallback(user_input)
 
-    if agent_type not in [
-        "research",
-        "career",
-        "learning",
-        "roadmap"
-    ]:
-        agent_type = "roadmap"
-
-    return {
-        "agent_type": agent_type
-    }
+    return {"agent_type": agent_type}
 
 
 def research_node(state: NexusState):
-
     history = get_conversation_history(state)
 
     query_prompt = f"""
@@ -144,81 +148,80 @@ Current request:
 Return ONLY the search query.
 """
 
-    query_response = llm.invoke(query_prompt)
-
-    raw_query = query_response.content
-    research_query = extract_text(query_response)
-
-    research_result = research_agent.invoke({
-        "query": research_query,
-        "search_results": "",
-        "research": ""
-    })
+    try:
+        query_response = llm.invoke(query_prompt)
+        research_query = extract_text(query_response) or state["user_input"]
+        research_result = research_agent.invoke({
+            "query": research_query,
+            "search_results": "",
+            "research": "",
+        })
+        answer = research_result["research"]
+    except LLMConfigurationError:
+        raise
+    except Exception:
+        answer = (
+            "I could not complete live web research right now due to an upstream error. "
+            "Please try again or verify your Gemini and Tavily configuration."
+        )
 
     return {
-        "result": research_result["research"],
-        "messages": [
-            AIMessage(
-                content=research_result["research"]
-            )
-        ]
+        "result": answer,
+        "messages": [AIMessage(content=answer)],
+    }
+
+
+def _invoke_specialist(agent_fn, state: NexusState, label: str):
+    history = get_conversation_history(state)
+    try:
+        response = agent_fn(
+            state["user_input"],
+            state["progress"],
+            state["rag_context"],
+            history,
+        )
+    except TypeError:
+        # Preserve compatibility with 3-arg test stubs/monkeypatches
+        response = agent_fn(
+            state["user_input"],
+            state["progress"],
+            state["rag_context"],
+        )
+    except LLMConfigurationError:
+        raise
+    except Exception:
+        response = (
+            f"The {label} agent encountered a temporary error while generating your response. "
+            "Please try again shortly."
+        )
+
+    return {
+        "result": response,
+        "messages": [AIMessage(content=response)],
     }
 
 
 def roadmap_node(state: NexusState):
-
-    history = get_conversation_history(state)
-
-    response = roadmap_agent(
-    state["user_input"],
-    state["progress"],
-    state["rag_context"]
-)
-
-    return {
-        "result": response,
-        "messages": [
-            AIMessage(content=response)
-        ]
-    }
+    return _invoke_specialist(roadmap_agent, state, "roadmap")
 
 
 def learning_node(state: NexusState):
-
-    response = learning_agent(
-    state["user_input"],
-    state["progress"],
-    state["rag_context"]
-)
-
-    return {
-    "result": response,
-    "messages": [response]
-}
+    return _invoke_specialist(learning_agent, state, "learning")
 
 
 def career_node(state: NexusState):
+    return _invoke_specialist(career_agent, state, "career")
 
-    response = career_agent(
-    state["user_input"],
-    state["progress"],
-    state["rag_context"]
-)
-
-    return {
-    "result": response,
-    "messages": [response]
-}
 
 def rag_node(state: NexusState):
-
-    context = retrieve_context(
-    state["user_input"],
-    state["user_id"]
-)
-    return {
-        "rag_context": context
-    }
+    try:
+        context = retrieve_context(
+            state["user_input"],
+            state["user_id"],
+        )
+    except Exception:
+        context = ""
+    return {"rag_context": context}
 
 
 def route_agent(state: NexusState):
@@ -227,32 +230,14 @@ def route_agent(state: NexusState):
 
 graph_builder = StateGraph(NexusState)
 
-
 graph_builder.add_node("memory", memory_node)
 graph_builder.add_node("progress", progress_node)
 graph_builder.add_node("rag", rag_node)
 graph_builder.add_node("router", router_node)
-
-graph_builder.add_node(
-    "research",
-    research_node
-)
-
-graph_builder.add_node(
-    "roadmap",
-    roadmap_node
-)
-
-graph_builder.add_node(
-    "learning",
-    learning_node
-)
-
-graph_builder.add_node(
-    "career",
-    career_node
-)
-
+graph_builder.add_node("research", research_node)
+graph_builder.add_node("roadmap", roadmap_node)
+graph_builder.add_node("learning", learning_node)
+graph_builder.add_node("career", career_node)
 
 graph_builder.add_edge(START, "memory")
 graph_builder.add_edge("memory", "progress")
@@ -266,34 +251,14 @@ graph_builder.add_conditional_edges(
         "research": "research",
         "roadmap": "roadmap",
         "learning": "learning",
-        "career": "career"
-    }
+        "career": "career",
+    },
 )
 
-
-graph_builder.add_edge(
-    "research",
-    END
-)
-
-graph_builder.add_edge(
-    "roadmap",
-    END
-)
-
-graph_builder.add_edge(
-    "learning",
-    END
-)
-
-graph_builder.add_edge(
-    "career",
-    END
-)
-
+graph_builder.add_edge("research", END)
+graph_builder.add_edge("roadmap", END)
+graph_builder.add_edge("learning", END)
+graph_builder.add_edge("career", END)
 
 checkpointer = InMemorySaver()
-
-nexus_graph = graph_builder.compile(
-    checkpointer=checkpointer
-)
+nexus_graph = graph_builder.compile(checkpointer=checkpointer)

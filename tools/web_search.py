@@ -1,10 +1,11 @@
 import os
 
 from dotenv import load_dotenv
-from tavily import TavilyClient
 from langchain_core.tools import tool
+from tavily import TavilyClient
 
 load_dotenv()
+
 
 @tool
 def web_search(query: str) -> str:
@@ -25,13 +26,15 @@ def web_search(query: str) -> str:
     if not api_key:
         return "TAVILY_API_KEY is not configured."
 
-    client = TavilyClient(api_key=api_key)
-
-    response = client.search(
-        query=query,
-        search_depth="advanced",
-        max_results=3
-    )
+    try:
+        client = TavilyClient(api_key=api_key)
+        response = client.search(
+            query=query,
+            search_depth="advanced",
+            max_results=3,
+        )
+    except Exception:
+        return "Web search temporarily unavailable due to upstream search error."
 
     results = response.get("results", [])
 

@@ -3,10 +3,25 @@ services:
     name: nexsus-ai
     runtime: python
     buildCommand: pip install -r requirements.txt
-    startCommand: python start.py
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    # NOTE: SQLite, ChromaDB, and uploaded files require a mounted Render Persistent Disk.
+    # On a paid Render Web Service, attach a disk at /var/data and set NEXUS_DATA_DIR=/var/data:
+    # disk:
+    #   name: nexus-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
     envVars:
       - key: PYTHONUNBUFFERED
         value: "1"
+      - key: NEXUS_DATA_DIR
+        value: "."
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: GEMINI_MODEL
+        value: "gemini-1.5-flash"
+      - key: JWT_SECRET_KEY
+        generateValue: true
       - key: GOOGLE_API_KEY
         sync: false
       - key: TAVILY_API_KEY

@@ -1,8 +1,11 @@
-from app.services.llm import llm
 from app.models.progress import ProgressUpdate
+from app.services.llm import extract_text, llm
+
+VALID_TYPES = {"skill", "project"}
+VALID_STATUSES = {"not_started", "in_progress", "completed"}
+
 
 def is_progress_message(user_input: str) -> bool:
-
     keywords = [
         "finished",
         "completed",
@@ -15,16 +18,14 @@ def is_progress_message(user_input: str) -> bool:
         "percent",
         "%",
         "halfway",
-        "started"
+        "started",
     ]
 
     text = user_input.lower()
-
     return any(keyword in text for keyword in keywords)
 
 
 def detect_progress_update(user_input: str):
-
     prompt = f"""
 You are the Progress Tracking Agent of NEXUS AI.
 
@@ -70,30 +71,35 @@ NONE
 """
 
     response = llm.invoke(prompt)
+    result = extract_text(response)
 
-    # Gemini may return content as a list of parts — extract text safely
-    raw = response.content
-    if isinstance(raw, list):
-        result = " ".join(
-            part.get("text", "") if isinstance(part, dict) else str(part)
-            for part in raw
-        ).strip()
-    else:
-        result = str(raw).strip()
-
-    if result == "NONE":
+    if result.upper() == "NONE":
         return None
 
     try:
-        update_type, name, progress, status = result.split("|")
+        update_type, name, progress_raw, status = result.split("|", 3)
+        clean_type = update_type.strip().lower()
+        clean_name = name.strip()
+        clean_status = status.strip().lower()
+        clean_progress = max(0, min(100, int(progress_raw.strip())))
+
+        if clean_type not in VALID_TYPES or not clean_name:
+            return None
+
+        if clean_status not in VALID_STATUSES:
+            clean_status = (
+                "completed"
+                if clean_progress >= 100
+                else "in_progress"
+                if clean_progress > 0
+                else "not_started"
+            )
 
         return ProgressUpdate(
-            type=update_type.strip(),
-            name=name.strip(),
-            progress=int(progress),
-            status=status.strip()
+            type=clean_type,
+            name=clean_name,
+            progress=clean_progress,
+            status=clean_status,
         )
-
     except Exception:
         return None
-    

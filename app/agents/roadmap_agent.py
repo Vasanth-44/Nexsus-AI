@@ -1,8 +1,12 @@
-from app.services.llm import llm, extract_text
+from app.services.llm import extract_text, llm
 
 
-def roadmap_agent(user_input: str, progress, rag_context: str) -> str:
-
+def roadmap_agent(
+    user_input: str,
+    progress,
+    rag_context: str,
+    history: str = "",
+) -> str:
     skills = [
         f"{skill.skill}: {skill.progress}% ({skill.status})"
         for skill in progress.skills
@@ -16,6 +20,9 @@ def roadmap_agent(user_input: str, progress, rag_context: str) -> str:
     prompt = f"""
 You are the Roadmap Agent of NEXUS AI.
 
+Previous conversation:
+{history if history else "No previous conversation."}
+
 User request:
 {user_input}
 
@@ -28,7 +35,7 @@ Current projects:
 Relevant uploaded-document context:
 {rag_context if rag_context else "No relevant document context found."}
 
-Use the user's progress and uploaded-document context when relevant.
+Use the conversation history, user's progress, and uploaded-document context when relevant.
 
 Create a practical roadmap containing:
 
@@ -45,5 +52,4 @@ Keep the roadmap practical and concise.
 """
 
     response = llm.invoke(prompt)
-
     return extract_text(response)

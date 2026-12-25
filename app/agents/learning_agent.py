@@ -1,10 +1,17 @@
-from app.services.llm import llm, extract_text
+from app.services.llm import extract_text, llm
 
 
-def learning_agent(user_input: str, progress, rag_context: str) -> str:
-
+def learning_agent(
+    user_input: str,
+    progress,
+    rag_context: str,
+    history: str = "",
+) -> str:
     prompt = f"""
 You are the Learning Agent of NEXUS AI.
+
+Previous conversation:
+{history if history else "No previous conversation."}
 
 User request:
 {user_input}
@@ -24,7 +31,7 @@ Current projects:
 Relevant uploaded-document context:
 {rag_context if rag_context else "No relevant document context found."}
 
-Use the uploaded material when relevant.
+Use the conversation history and uploaded material when relevant.
 
 Provide:
 
@@ -41,5 +48,4 @@ Keep the response practical and structured.
 """
 
     response = llm.invoke(prompt)
-
     return extract_text(response)

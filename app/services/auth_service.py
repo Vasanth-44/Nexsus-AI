@@ -12,7 +12,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel
 
-from app.services.database import get_connection
+from app.db.session import get_db_session
+from app.repositories.audit_repository import AuditRepository
+from app.repositories.user_repository import UserRepository
 
 ALGORITHM = "HS256"
 _DEV_FALLBACK_SECRET = secrets.token_urlsafe(32)
@@ -72,81 +74,59 @@ def create_access_token(user: AuthUser, expires_delta: Optional[timedelta] = Non
 
 
 def get_user_by_email(email: str) -> Optional[dict]:
-    normalized = email.strip().lower()
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id, email, full_name, password_hash, created_at FROM users WHERE email = ?",
-            (normalized,),
-        )
-        row = cursor.fetchone()
-    finally:
-        conn.close()
-
-    if not row:
-        return None
-    return {
-        "id": row[0],
-        "email": row[1],
-        "full_name": row[2] or "",
-        "password_hash": row[3],
-        "created_at": row[4],
-    }
+    with get_db_session() as session:
+        user = UserRepository(session).get_by_email(email)
+        if not user:
+            return None
+        return {
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name or "",
+            "password_hash": user.password_hash,
+            "created_at": user.created_at,
+        }
 
 
 def get_user_by_id(user_id: str) -> Optional[AuthUser]:
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id, email, full_name, created_at FROM users WHERE id = ?",
-            (user_id,),
+    with get_db_session() as session:
+        user = UserRepository(session).get_by_id(user_id)
+        if not user:
+            return None
+        return AuthUser(
+            id=user.id,
+            email=user.email,
+            full_name=user.full_name or "",
+            created_at=user.created_at,
         )
-        row = cursor.fetchone()
-    finally:
-        conn.close()
-
-    if not row:
-        return None
-    return AuthUser(
-        id=row[0],
-        email=row[1],
-        full_name=row[2] or "",
-        created_at=row[3],
-    )
 
 
 def register_user(email: str, password: str, full_name: str = "") -> AuthUser:
     normalized_email = email.strip().lower()
-    if get_user_by_email(normalized_email):
-        raise ValueError("An account with this email already exists.")
-
     user_id = f"usr_{uuid.uuid4().hex[:16]}"
-    created_at = datetime.now(timezone.utc).isoformat()
     password_hash = hash_password(password)
-    clean_name = full_name.strip()
 
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            INSERT INTO users (id, email, full_name, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (user_id, normalized_email, clean_name, password_hash, created_at),
+    with get_db_session() as session:
+        repo = UserRepository(session)
+        if repo.get_by_email(normalized_email):
+            raise ValueError("An account with this email already exists.")
+        user = repo.create(
+            user_id=user_id,
+            email=normalized_email,
+            password_hash=password_hash,
+            full_name=full_name,
         )
-        conn.commit()
-    finally:
-        conn.close()
-
-    return AuthUser(
-        id=user_id,
-        email=normalized_email,
-        full_name=clean_name,
-        created_at=created_at,
-    )
+        AuditRepository(session).record(
+            action="user.registered",
+            resource_type="user",
+            resource_id=user.id,
+            user_id=user.id,
+        )
+        return AuthUser(
+            id=user.id,
+            email=user.email,
+            full_name=user.full_name or "",
+            created_at=user.created_at,
+        )
 
 
 def authenticate_user(email: str, password: str) -> Optional[AuthUser]:

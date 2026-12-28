@@ -7,22 +7,24 @@ from langchain_core.embeddings import Embeddings
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agents import nexus_graph as ng
+from app.db.models import EMBEDDING_DIMENSIONS
 from app.main import create_app
 from app.routes import nexus as nexus_route
 from app.services import vector_store
 
 
 class DeterministicFakeEmbeddings(Embeddings):
-    """Lightweight offline embedding function for testing real ChromaDB storage."""
+    """Lightweight offline 384-dim embedding function for testing vector storage."""
 
     def _embed(self, text: str) -> List[float]:
         lower = text.lower()
-        return [
+        base = [
             float(lower.count("python") + 1),
             float(lower.count("fastapi") + 1),
             float(lower.count("kubernetes") + 1),
             float(len(lower) % 17 + 1),
         ]
+        return base + [0.0] * (EMBEDDING_DIMENSIONS - len(base))
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         return [self._embed(t) for t in texts]
@@ -90,8 +92,6 @@ def test_user_document_isolation_and_vector_deletion(client, auth_a, auth_b, iso
     headers_b = auth_b["headers"]
 
     vector_store._embeddings = None
-    vector_store._vector_store = None
-    vector_store._persist_dir = None
     monkeypatch.setattr(vector_store, "get_embeddings", lambda: DeterministicFakeEmbeddings())
 
     up_a = client.post(

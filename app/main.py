@@ -1,12 +1,15 @@
+from contextlib import asynccontextmanager
 import os
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.agents.checkpointer import check_checkpointer_health, reset_checkpointer
 from app.core.logging import ObservabilityMiddleware, configure_logging
 from app.core.security import RateLimitMiddleware, SecurityHeadersMiddleware
 from app.db.config import get_database_url, is_postgres_url
+from app.db.session import reset_engine
 from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.career import router as career_router
@@ -27,9 +30,18 @@ def get_allowed_origins() -> list[str]:
     return [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
 
 
+@asynccontextmanager
+async def _lifespan(application: FastAPI):
+    try:
+        yield
+    finally:
+        reset_checkpointer()
+        reset_engine()
+
+
 def create_app() -> FastAPI:
     configure_logging()
-    application = FastAPI(title="NEXUS AI")
+    application = FastAPI(title="NEXUS AI", lifespan=_lifespan)
 
     application.add_middleware(SecurityHeadersMiddleware)
     application.add_middleware(RateLimitMiddleware)
@@ -89,14 +101,17 @@ def create_app() -> FastAPI:
             (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
         )
         tavily_configured = bool((os.getenv("TAVILY_API_KEY") or "").strip())
+        cp_health = check_checkpointer_health()
 
-        ready = db_ok and storage_ok
+        ready = db_ok and storage_ok and cp_health["healthy"]
         payload = {
             "status": "ok" if ready else "degraded",
             "database": "connected" if db_ok else "error",
             "database_backend": db_backend,
             "storage": "connected" if storage_ok else "error",
             "storage_provider": storage_provider,
+            "checkpointer": cp_health["backend"],
+            "checkpointer_healthy": cp_health["healthy"],
             "llm_configured": llm_configured,
             "tavily_configured": tavily_configured,
         }

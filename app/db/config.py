@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Any, Dict, List
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 
@@ -53,9 +54,57 @@ def is_postgres_url(url: str) -> bool:
     return url.startswith("postgresql")
 
 
+def is_pooled_postgres_url(url: str) -> bool:
+    if not is_postgres_url(url):
+        return False
+    hostname = (urlparse(url).hostname or "").lower()
+    return "-pooler" in hostname
+
+
+def classify_connection_type(url: str) -> str:
+    if not is_postgres_url(url):
+        return "sqlite"
+    parsed = urlparse(url)
+    hostname = (parsed.hostname or "").lower()
+    if "neon.tech" in hostname:
+        return "neon-pooled" if "-pooler" in hostname else "neon-direct"
+    return "postgres-pooled" if "-pooler" in hostname else "postgres-direct"
+
+
 def get_psycopg_conninfo(url: str) -> str:
     """Return a psycopg3-compatible libpq/URI conninfo string (without +psycopg)."""
     normalized = normalize_database_url(url)
     if normalized.startswith("postgresql+psycopg://"):
         return "postgresql://" + normalized[len("postgresql+psycopg://") :]
     return normalized
+
+
+def validate_neon_configuration() -> Dict[str, Any]:
+    """Inspect DATABASE_URL & DIRECT_DATABASE_URL characteristics without exposing secrets."""
+    runtime_url = get_database_url()
+    direct_url = get_direct_database_url()
+    warnings: List[str] = []
+
+    runtime_type = classify_connection_type(runtime_url)
+    direct_type = classify_connection_type(direct_url)
+    direct_configured = bool(os.getenv("DIRECT_DATABASE_URL", "").strip())
+
+    if is_postgres_url(runtime_url):
+        runtime_parsed = urlparse(runtime_url)
+        runtime_query = dict(parse_qsl(runtime_parsed.query))
+        if runtime_parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            if runtime_query.get("sslmode") != "require":
+                warnings.append("DATABASE_URL should enforce sslmode=require.")
+        if runtime_type == "neon-direct":
+            warnings.append("DATABASE_URL uses a direct Neon host; prefer the -pooler hostname for runtime queries.")
+        if not direct_configured:
+            warnings.append("DIRECT_DATABASE_URL is not explicitly set; Alembic and checkpointer will fall back to DATABASE_URL.")
+        elif direct_type == "neon-pooled":
+            warnings.append("DIRECT_DATABASE_URL uses a -pooler hostname; prefer the direct Neon hostname for migrations.")
+
+    return {
+        "runtime_connection_type": runtime_type,
+        "direct_connection_type": direct_type,
+        "direct_url_configured": direct_configured,
+        "warnings": warnings,
+    }

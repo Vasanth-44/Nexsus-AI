@@ -150,9 +150,21 @@ export type DeleteDocumentResponse = {
   id: string;
 };
 
+export type DocumentDownloadResponse = {
+  id: string;
+  filename: string;
+  signed_url?: string;
+  expires_in?: number;
+  storage_provider?: string;
+  size?: number;
+  sha256?: string;
+};
+
 export type HealthResponse = {
   status: string;
   database: string;
+  storage?: string;
+  checkpointer?: string;
   llm_configured?: boolean;
   tavily_configured?: boolean;
 };

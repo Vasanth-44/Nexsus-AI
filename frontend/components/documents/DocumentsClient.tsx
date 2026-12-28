@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { CheckCircle2, FileText, Search, Trash2, UploadCloud } from "lucide-react";
-import { askNexus, deleteDocument, listDocuments, uploadDocument } from "@/lib/api";
+import { CheckCircle2, Download, FileText, Search, Trash2, UploadCloud } from "lucide-react";
+import { askNexus, deleteDocument, downloadDocument, listDocuments, uploadDocument } from "@/lib/api";
 import type { UploadedDocumentRecord } from "@/lib/types";
 import {
   addUploadedDocument,
@@ -38,6 +38,7 @@ export function DocumentsClient() {
   const [answerLoading, setAnswerLoading] = useState(false);
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadDocuments = useCallback(async () => {
@@ -123,11 +124,30 @@ export function DocumentsClient() {
       setUploadError(message);
       showToast({
         title: "Upload failed",
-        description: "Please check the file and backend status.",
+        description: message,
         type: "error"
       });
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDownload = async (doc: UploadedDocumentRecord) => {
+    if (downloadingId) {
+      return;
+    }
+
+    setDownloadingId(doc.id);
+    try {
+      await downloadDocument(userId, doc.id, doc.filename);
+    } catch (error) {
+      showToast({
+        title: "Download failed",
+        description: error instanceof Error ? error.message : "Unable to access stored document.",
+        type: "error"
+      });
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -307,16 +327,28 @@ export function DocumentsClient() {
                           </p>
                         </div>
                       </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="size-8 p-0 text-muted-foreground hover:text-danger"
-                        disabled={deletingId === document.id}
-                        onClick={() => void handleDelete(document)}
-                        aria-label={`Delete ${document.filename}`}
-                      >
-                        <Trash2 className="size-4" aria-hidden="true" />
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="size-8 p-0 text-muted-foreground hover:text-accent"
+                          disabled={downloadingId === document.id}
+                          onClick={() => void handleDownload(document)}
+                          aria-label={`Download ${document.filename}`}
+                        >
+                          <Download className="size-4" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="size-8 p-0 text-muted-foreground hover:text-danger"
+                          disabled={deletingId === document.id}
+                          onClick={() => void handleDelete(document)}
+                          aria-label={`Delete ${document.filename}`}
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -365,7 +397,7 @@ export function DocumentsClient() {
             {answerLoading ? (
               <Spinner label="Searching your knowledge base" />
             ) : answerError ? (
-              <EmptyState title="Something went wrong." description="Please check that the NEXUS AI backend is running." />
+              <EmptyState title="Unable to search documents" description={answerError} />
             ) : answer ? (
               <MarkdownRenderer content={answer} />
             ) : null}

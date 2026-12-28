@@ -11,7 +11,7 @@ This guide covers deploying and verifying the **NEXUS AI** FastAPI backend on **
 | Backend API | **Render** (Python 3.13 Web Service) | FastAPI (`app.main:app`), LangGraph agent orchestration |
 | Primary Database | **Neon PostgreSQL** (`pgvector`) | Users, conversations, roadmaps, progress, document metadata/chunks, audit logs, LangGraph checkpoints |
 | Document Object Storage | **Supabase Storage** (Private bucket only) | Raw uploaded PDF/text/markdown files under user-scoped keys |
-| Frontend | **Vercel** (Next.js) | Calls Render backend via `NEXT_PUBLIC_API_URL` |
+| Vercel Frontend | **Vercel** (Next.js) | Calls Render backend directly via `NEXT_PUBLIC_API_BASE_URL` |
 | AI & Search | **Google Gemini** + **Tavily** | LLM reasoning + live career/learning web research |
 
 > **Critical separation:** Neon is the **only** application database. Supabase is used **exclusively** for private object storage (`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_STORAGE_BUCKET`). Never configure `NEXT_PUBLIC_` variables for any backend credential.
@@ -90,7 +90,9 @@ Configure these in **Render Dashboard → Service → Environment**. Never commi
 
 | Variable | Default | Notes |
 |---|---|---|
-| `CORS_ORIGINS` | `*` | Restrict to your Vercel production URL (e.g., `https://your-app.vercel.app`) once deployed. |
+| `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated approved browser origins (never `*` with credentials). |
+| `FRONTEND_URL` | `https://your-app.vercel.app` | Primary deployed Vercel frontend origin added to FastAPI CORS allowlist. |
+| `CORS_ORIGIN_REGEX` | `""` (optional) | Optional regex for Vercel preview subdomains (e.g. `^https://.*\\.vercel\\.app$`). |
 | `GEMINI_MODEL` | `gemini-1.5-flash` | Gemini model passed to `ChatGoogleGenerativeAI`. |
 | `JWT_EXPIRE_MINUTES` | `1440` | Access token lifetime in minutes. |
 | `DB_POOL_SIZE` | `5` | SQLAlchemy pool size (sized conservatively for Render Free + Neon). |
@@ -106,11 +108,16 @@ Configure these in **Render Dashboard → Service → Environment**. Never commi
 | `LOG_LEVEL` | `info` | Uvicorn log level (`info`, `warning`, `debug`). |
 | `ENABLE_ADMIN_EXPORT` | `false` | Must remain `false` unless performing an authenticated snapshot export. |
 
-### Vercel Frontend Variable (Separate Project)
+### Vercel Frontend Deployment (`frontend/`)
+
+1. Import the repository in **Vercel** with **Root Directory** set to `frontend` ([vercel.json](frontend/vercel.json) is preconfigured for Next.js).
+2. Add the frontend environment variable in **Vercel → Project Settings → Environment Variables**:
 
 | Variable | Value |
 |---|---|
-| `NEXT_PUBLIC_API_URL` | `https://nexsus-ai-7gcu.onrender.com` |
+| `NEXT_PUBLIC_API_BASE_URL` | `https://nexsus-ai-7gcu.onrender.com` |
+
+3. Copy your deployed Vercel domain (`https://<your-app>.vercel.app`) into Render's `FRONTEND_URL` environment variable so FastAPI CORS permits browser requests only from approved origins.
 
 ---
 
@@ -202,4 +209,4 @@ Manual E2E verification flow after readiness returns `200 OK`:
 - [ ] Start a multi-turn AI chat (`POST /nexus/ask`) and confirm conversation history persists after refreshing/reloading
 - [ ] Generate a structured roadmap (`POST /roadmap`) and sync a milestone to `/progress`
 - [ ] Upload a PDF (`POST /documents/upload`), verify RAG retrieval (`POST /nexus/ask`), test download URL/stream, and delete the document (`DELETE /documents/{doc_id}`)
-- [ ] Verify the Vercel frontend (`NEXT_PUBLIC_API_URL=$BASE`) completes login, chat, roadmap, and document workflows without CORS errors
+- [ ] Verify the Vercel frontend (`NEXT_PUBLIC_API_BASE_URL=$BASE`) completes login, chat, roadmap, and document upload/signed-download workflows without CORS errors

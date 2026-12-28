@@ -120,14 +120,14 @@ See [MIGRATION_PLAN.md](MIGRATION_PLAN.md) for the full production cutover and r
 
 ---
 
-## 7. Deployment (Render Free + Vercel + Neon + R2)
+## 7. Deployment (Render Free + Vercel + Neon + Supabase Storage)
 
-1. **Neon:** Create free project, enable `pgvector`, copy pooled (`DATABASE_URL`) and direct (`DIRECT_DATABASE_URL`) connection strings, and run `python -m alembic upgrade head`.
-2. **Cloudflare R2:** Create a **private** bucket and API token (Object Read & Write).
-3. **Render:** Configure `render.yaml` env vars (`DATABASE_URL`, `DIRECT_DATABASE_URL`, `STORAGE_PROVIDER=r2`, `R2_*`, `GOOGLE_API_KEY`, `TAVILY_API_KEY`, `CORS_ORIGINS`), deploy, and verify `GET /health/ready` returns `200`.
-4. **Vercel:** Set Root Directory to `frontend` and `NEXT_PUBLIC_API_URL=https://nexsus-ai-7gcu.onrender.com`.
+1. **Neon:** Create free project (`neondb`), enable `pgvector`, copy pooled (`DATABASE_URL`) and direct (`DIRECT_DATABASE_URL`) connection strings, and run `python -m alembic upgrade head`.
+2. **Supabase Storage:** Create a **private** bucket (`nexus-documents`) and configure `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `STORAGE_PROVIDER=supabase` on Render only.
+3. **Render:** Configure [render.yaml](render.yaml) env vars (`ENVIRONMENT=production`, `DATABASE_URL`, `DIRECT_DATABASE_URL`, `STORAGE_PROVIDER=supabase`, `SUPABASE_*`, `GOOGLE_API_KEY`, `TAVILY_API_KEY`, `CORS_ORIGINS`, `FRONTEND_URL`), deploy, and verify `GET /health/ready` returns `200`.
+4. **Vercel:** Set Root Directory to `frontend` and `NEXT_PUBLIC_API_BASE_URL=https://nexsus-ai-7gcu.onrender.com` (see [DEPLOYMENT.md](DEPLOYMENT.md)).
 
 ### Free-Tier Limitations
-- **Render Free:** Spins down after inactivity (~30–50s cold start) and has ~512 MB RAM; keep `MAX_UPLOAD_BYTES=10485760`.
+- **Render Free:** Spins down after inactivity (~30–60s cold start) and has ~512 MB RAM; keep `MAX_UPLOAD_BYTES=10485760`.
 - **Neon Free:** 1 GB storage/project, 100 CU-hours/month, compute scales to zero after 5 minutes of inactivity (~1–2s wake-up latency).
-- **Cloudflare R2 Free:** 10 GB-month storage, 1M Class A ops, 10M Class B ops, $0 egress.
+- **Supabase Free Storage:** Private bucket storage (`nexus-documents`) with signed URL access; used exclusively for binary files, never as the relational DB.

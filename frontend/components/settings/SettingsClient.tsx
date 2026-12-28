@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { CheckCircle2, LogOut, Monitor, Moon, RefreshCw, Settings, Sun, UserRound, WifiOff } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { checkApiHealth } from "@/lib/api";
+import { checkApiHealth, getApiBaseUrl } from "@/lib/api";
 import type { HealthResponse, ThemePreference } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
@@ -31,18 +31,23 @@ export function SettingsClient() {
   const { theme, setTheme } = useTheme();
   const [apiStatus, setApiStatus] = useState<ApiStatus>("checking");
   const [healthInfo, setHealthInfo] = useState<HealthResponse | null>(null);
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const apiUrl = getApiBaseUrl();
 
   const refreshStatus = async () => {
     setApiStatus("checking");
+    setHealthError(null);
 
     try {
       const health = await checkApiHealth();
       setApiStatus("connected");
       setHealthInfo(health);
-    } catch {
+    } catch (error) {
       setApiStatus("offline");
       setHealthInfo(null);
+      setHealthError(
+        error instanceof Error ? error.message : "Backend unreachable or waking up on Render."
+      );
     }
   };
 
@@ -140,10 +145,18 @@ export function SettingsClient() {
                 )}
               </div>
               {healthInfo && apiStatus === "connected" ? (
-                <div className="pt-1 text-xs text-muted-foreground">
-                  Gemini: {healthInfo.llm_configured ? "Configured" : "Missing key"} · Tavily:{" "}
-                  {healthInfo.tavily_configured ? "Configured" : "Missing key"}
+                <div className="space-y-1 pt-1 text-xs text-muted-foreground">
+                  <div>
+                    Storage: {healthInfo.storage || "unknown"} · Checkpointer:{" "}
+                    {healthInfo.checkpointer || "unknown"}
+                  </div>
+                  <div>
+                    Gemini: {healthInfo.llm_configured ? "Configured" : "Missing key"} · Tavily:{" "}
+                    {healthInfo.tavily_configured ? "Configured" : "Missing key"}
+                  </div>
                 </div>
+              ) : healthError ? (
+                <p className="pt-1 text-xs text-danger">{healthError}</p>
               ) : null}
             </div>
             <p className="mt-3 break-all text-xs text-muted-foreground">{apiUrl}</p>

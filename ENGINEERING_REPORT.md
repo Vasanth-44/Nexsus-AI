@@ -15,7 +15,7 @@
 5. **Safe Data Migration Toolchain:** Built `scripts/export_data.py`, `scripts/import_data.py`, `scripts/verify_migration.py`, and `scripts/verify_db.py` with SHA-256 verification and idempotent imports; verified end-to-end offline via `tests/test_export_backup.py`.
 6. **Durable LangGraph Checkpointing:** Added `app/agents/checkpointer.py` (`PostgresSaver` with `psycopg_pool` for PostgreSQL, `InMemorySaver` fallback for offline tests; strict fail-fast in production if non-PostgreSQL) and checkpoint cleanup on thread deletion.
 7. **Security Hardening & Render Deployment Readiness:** Added structured JSON logging with `X-Correlation-ID` & secret redaction (`app/core/logging.py`), security headers & sliding-window rate limiting (`app/core/security.py`), upload magic-byte/UTF-8 & size validation (`MAX_UPLOAD_BYTES`), `audit_logs`, admin-secret-gated export (`app/routes/admin.py`, disabled by default), sanitized `/health`, `/health/live`, and `/health/ready` endpoints (no vendor/secret leakage; optional Gemini/Tavily absences never crash readiness), hardened [start.py](start.py), [render.yaml](render.yaml), pinned [requirements.txt](requirements.txt) (moved migration-only `chromadb` to [requirements-dev.txt](requirements-dev.txt) and removed unused `langchain-chroma`), and created [DEPLOYMENT.md](DEPLOYMENT.md).
-8. **Frontend Thread Search & Pinning:** Added conversation search (`?q=`) and pin toggle UI in `AssistantClient.tsx` + `api.ts` + `types.ts`.
+8. **Frontend Production Integration & CORS Hardening:** Standardized centralized API client ([frontend/lib/api.ts](frontend/lib/api.ts)) on `NEXT_PUBLIC_API_BASE_URL` with direct backend connectivity (removed 10s Vercel rewrite proxy limit), Render cold-start tolerance (65s default / 60s health / 95s AI timeout + GET cold-start retry + `AuthProvider` session preservation on transient errors), FastAPI validation/HTTP error formatting (`401`/`403`/`404`/`422`/`500`/`502`/`503`), response payload guards, private document download UI (`mode=signed` / `mode=stream`), [frontend/vercel.json](frontend/vercel.json), and strict origin-allowlisted CORS in [app/main.py](app/main.py) (default dev origins + `FRONTEND_URL`/`CORS_ORIGINS`, ignoring `*` wildcards, `allow_credentials=False`).
 9. **System Design & Operations Documentation:** Created `docs/system-design/` (C4 diagrams, ERD, 11 sequence diagrams, distributed systems runbook, 7 ADRs, interview guide), `MIGRATION_PLAN.md`, `MIGRATION_REPORT.md`, and updated `README.md`.
 
 ### IMPLEMENTED BUT NOT VERIFIED (LIVE CLOUD)
@@ -24,7 +24,7 @@
 
 ### BLOCKED BY MANUAL ACTION
 - **Production Data Preservation & Render Cutover:** Render was intentionally **not redeployed** automatically. Requires configuring Neon `DATABASE_URL` / `DIRECT_DATABASE_URL`, Supabase Storage env vars, `JWT_SECRET_KEY`, `ENVIRONMENT=production`, and `GOOGLE_API_KEY` / `TAVILY_API_KEY` in the Render dashboard and triggering deployment (see `DEPLOYMENT.md`).
-- **Vercel Deployment:** Requires Vercel project import (`frontend/` root) with `NEXT_PUBLIC_API_URL=https://nexsus-ai-7gcu.onrender.com`.
+- **Vercel Deployment:** Requires Vercel project import (`frontend/` root) with `NEXT_PUBLIC_API_BASE_URL=https://nexsus-ai-7gcu.onrender.com` and Render `FRONTEND_URL` set to the deployed Vercel origin.
 
 ### NOT IMPLEMENTED
 - **Async Background Worker Process:** Document processing runs synchronously per request (`status="processing"` -> `"completed"` in `document_processing_jobs`); a separate background worker queue was intentionally avoided on Render Free to stay within single-service free-tier constraints.
@@ -34,4 +34,4 @@
 ## Verification Summary (Latest Run)
 - **Backend Syntax Check:** `python -m py_compile start.py app/main.py`
 - **Backend Test Suite (`python -m pytest -q`):** **44 passed, 2 skipped** (`test_live_postgresql_pgvector_integration` and `test_live_neon_alembic_and_checkpointer_persistence` skipped cleanly when `TEST_DATABASE_URL` is unset).
-- **Frontend Validation:** Verified after final frontend edit.
+- **Frontend Validation (`frontend/`):** `npm.cmd run typecheck` -> **0 errors**, `npm.cmd run lint` -> **No ESLint warnings or errors**, `npm.cmd run build` -> **15/15 routes compiled cleanly**.

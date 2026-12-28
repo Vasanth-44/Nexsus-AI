@@ -48,10 +48,10 @@ export function ProgressClient() {
         description: "Skill progress has been saved.",
         type: "success"
       });
-    } catch {
+    } catch (skillError) {
       showToast({
-        title: "API failure",
-        description: "Please check that the NEXUS AI backend is running.",
+        title: "Unable to save skill",
+        description: skillError instanceof Error ? skillError.message : "Backend request failed.",
         type: "error"
       });
     } finally {
@@ -78,10 +78,10 @@ export function ProgressClient() {
         description: "Project progress has been saved.",
         type: "success"
       });
-    } catch {
+    } catch (projectError) {
       showToast({
-        title: "API failure",
-        description: "Please check that the NEXUS AI backend is running.",
+        title: "Unable to save project",
+        description: projectError instanceof Error ? projectError.message : "Backend request failed.",
         type: "error"
       });
     } finally {
@@ -101,10 +101,10 @@ export function ProgressClient() {
         description: `${skill} was removed from your progress.`,
         type: "success"
       });
-    } catch {
+    } catch (delError) {
       showToast({
         title: "Delete failed",
-        description: "Please check that the NEXUS AI backend is running.",
+        description: delError instanceof Error ? delError.message : "Unable to remove skill.",
         type: "error"
       });
     } finally {
@@ -124,10 +124,10 @@ export function ProgressClient() {
         description: `${project} was removed from your progress.`,
         type: "success"
       });
-    } catch {
+    } catch (delError) {
       showToast({
         title: "Delete failed",
-        description: "Please check that the NEXUS AI backend is running.",
+        description: delError instanceof Error ? delError.message : "Unable to remove project.",
         type: "error"
       });
     } finally {

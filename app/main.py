@@ -22,11 +22,40 @@ from app.storage.base import StorageConfigurationError
 from app.storage.factory import get_object_storage
 
 
+DEFAULT_DEV_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+
+
+def _normalize_origin(origin: str) -> str:
+    return origin.strip().rstrip("/")
+
+
 def get_allowed_origins() -> list[str]:
-    cors_origins_env = os.getenv("CORS_ORIGINS", "*").strip()
-    if cors_origins_env == "*" or not cors_origins_env:
-        return ["*"]
-    return [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
+    candidates: list[str] = []
+
+    cors_origins_env = os.getenv("CORS_ORIGINS", "").strip()
+    if cors_origins_env:
+        for raw_origin in cors_origins_env.split(","):
+            normalized = _normalize_origin(raw_origin)
+            if normalized and normalized != "*":
+                candidates.append(normalized)
+
+    frontend_url = _normalize_origin(os.getenv("FRONTEND_URL", ""))
+    if frontend_url and frontend_url != "*":
+        candidates.append(frontend_url)
+
+    if not candidates:
+        candidates.extend(DEFAULT_DEV_ORIGINS)
+
+    # Deduplicate while preserving order
+    return list(dict.fromkeys(candidates))
+
+
+def get_allowed_origin_regex() -> str | None:
+    regex = os.getenv("CORS_ORIGIN_REGEX", "").strip()
+    return regex or None
 
 
 @asynccontextmanager
@@ -48,9 +77,16 @@ def create_app() -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=get_allowed_origins(),
+        allow_origin_regex=get_allowed_origin_regex(),
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Correlation-ID",
+            "X-Admin-Export-Key",
+        ],
+        expose_headers=["X-Correlation-ID", "Content-Disposition"],
     )
 
     try:

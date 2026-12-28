@@ -43,7 +43,7 @@ def test_root_and_health(client):
     assert client.get("/health/ready").status_code == 200
 
 
-def test_cors_headers(client):
+def test_cors_headers(client, monkeypatch):
     res = client.options(
         "/health",
         headers={
@@ -52,7 +52,24 @@ def test_cors_headers(client):
         },
     )
     assert res.status_code == 200
-    assert res.headers.get("access-control-allow-origin") == "*"
+    assert res.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert res.headers.get("access-control-allow-credentials") is None
+
+    disallowed = client.options(
+        "/health",
+        headers={
+            "Origin": "https://unapproved.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert disallowed.headers.get("access-control-allow-origin") is None
+
+    # Wildcard '*' is ignored in favor of explicit approved origins
+    import app.main as main_mod
+
+    monkeypatch.setenv("CORS_ORIGINS", "*")
+    monkeypatch.setenv("FRONTEND_URL", "https://nexus-ai.vercel.app/")
+    assert main_mod.get_allowed_origins() == ["https://nexus-ai.vercel.app"]
 
 
 def test_single_nexus_router_registration(client):

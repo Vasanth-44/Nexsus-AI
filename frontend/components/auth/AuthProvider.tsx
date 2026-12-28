@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode
 } from "react";
-import { fetchCurrentUser, loginUser, registerUser } from "@/lib/api";
+import { ApiError, fetchCurrentUser, loginUser, registerUser } from "@/lib/api";
 import {
   AUTH_CHANGED_EVENT,
   clearAuthSession,
@@ -55,10 +55,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const verified = await fetchCurrentUser();
       setUser(verified);
       setAuthSession(storedToken, verified);
-    } catch {
-      clearAuthSession();
-      setToken(null);
-      setUser(null);
+    } catch (err) {
+      // Only clear stored session when the backend explicitly rejects the token (401/403).
+      // Preserve session if Render Free is cold-starting or temporarily unreachable.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearAuthSession();
+        setToken(null);
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }

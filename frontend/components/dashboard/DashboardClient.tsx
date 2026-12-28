@@ -47,8 +47,8 @@ export function DashboardClient() {
 
       {error ? (
         <EmptyState
-          title="Something went wrong."
-          description="Please check that the NEXUS AI backend is running."
+          title="Unable to load dashboard progress"
+          description={error}
           action={
             <ButtonLink href="/settings" variant="secondary">
               Check Backend

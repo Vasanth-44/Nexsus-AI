@@ -30,8 +30,12 @@ def test_root_and_health(client):
     body = health_res.json()
     assert body["status"] == "ok"
     assert body["database"] == "connected"
+    assert body["storage"] == "connected"
     assert "llm_configured" in body
     assert "tavily_configured" in body
+
+    assert client.get("/health/live").json() == {"status": "alive"}
+    assert client.get("/health/ready").status_code == 200
 
 
 def test_cors_headers(client):
@@ -116,8 +120,8 @@ def test_documents_upload_list_delete_and_sanitization(client, auth_a, isolated_
 
     monkeypatch.setattr(
         docs_route,
-        "process_document",
-        lambda file_path, filename, uid, doc_id=None: {"filename": filename, "chunks": 3},
+        "process_document_bytes",
+        lambda content, filename, user_id, doc_id=None: {"filename": filename, "chunks": 3},
     )
     monkeypatch.setattr(docs_route, "remove_document_context", MagicMock())
 
@@ -128,6 +132,14 @@ def test_documents_upload_list_delete_and_sanitization(client, auth_a, isolated_
         headers=headers,
     )
     assert bad_ext.status_code == 400
+
+    bad_pdf_sig = client.post(
+        "/documents/upload",
+        params={"user_id": user_id},
+        files={"file": ("fake.pdf", b"NOT_A_REAL_PDF", "application/pdf")},
+        headers=headers,
+    )
+    assert bad_pdf_sig.status_code == 400
 
     empty_file = client.post(
         "/documents/upload",
@@ -149,8 +161,12 @@ def test_documents_upload_list_delete_and_sanitization(client, auth_a, isolated_
     assert payload["chunks"] == 3
     doc_id = payload["id"]
 
-    uploaded_files = list((isolated_env / "uploads" / user_id).glob("*_resume.txt"))
-    assert len(uploaded_files) == 1
+    stored_files = list((isolated_env / "uploads" / user_id / doc_id).glob("resume.txt"))
+    assert len(stored_files) == 1
+
+    dl_res = client.get(f"/documents/{user_id}/{doc_id}/download", headers=headers)
+    assert dl_res.status_code == 200
+    assert dl_res.json()["filename"] == "resume.txt"
 
     list_res = client.get(f"/documents/{user_id}", headers=headers)
     assert list_res.status_code == 200
@@ -160,7 +176,7 @@ def test_documents_upload_list_delete_and_sanitization(client, auth_a, isolated_
     del_res = client.delete(f"/documents/{user_id}/{doc_id}", headers=headers)
     assert del_res.status_code == 200
     assert client.get(f"/documents/{user_id}", headers=headers).json()["documents"] == []
-    assert list((isolated_env / "uploads" / user_id).glob("*_resume.txt")) == []
+    assert list((isolated_env / "uploads" / user_id / doc_id).glob("resume.txt")) == []
 
     missing_del = client.delete(f"/documents/{user_id}/{doc_id}", headers=headers)
     assert missing_del.status_code == 404

@@ -1,23 +1,37 @@
-import os
 import re
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from app.services.database import get_connection, get_data_dir
-
-
-def get_upload_dir() -> Path:
-    override = os.getenv("UPLOAD_DIR")
-    upload_dir = Path(override) if override else (get_data_dir() / "uploads")
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    return upload_dir
+from app.db.session import get_db_session
+from app.repositories.document_repository import DocumentRepository
+from app.storage.base import StoredObject
+from app.storage.factory import get_object_storage
 
 
 def _sanitize_segment(value: str, fallback: str = "default") -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", value).strip("._")
     return cleaned or fallback
+
+
+def build_storage_key(user_id: str, doc_id: str, filename: str) -> str:
+    safe_name = Path(filename).name
+    if not safe_name:
+        raise ValueError("Invalid filename.")
+    safe_user = _sanitize_segment(user_id, "default_user")
+    return f"{safe_user}/{doc_id}/{safe_name}"
+
+
+def save_document_object(
+    filename: str,
+    content: bytes,
+    user_id: str,
+    doc_id: str,
+    content_type: str = "application/octet-stream",
+) -> StoredObject:
+    key = build_storage_key(user_id=user_id, doc_id=doc_id, filename=filename)
+    storage = get_object_storage()
+    return storage.upload_bytes(key=key, content=content, content_type=content_type)
 
 
 def save_document(
@@ -26,27 +40,28 @@ def save_document(
     user_id: str = "default_user",
     doc_id: Optional[str] = None,
 ) -> str:
-    safe_name = Path(filename).name
-    if not safe_name:
-        raise ValueError("Invalid filename.")
+    """Compatibility helper that stores document bytes via configured ObjectStorageService."""
+    did = doc_id or uuid.uuid4().hex
+    stored = save_document_object(filename=filename, content=content, user_id=user_id, doc_id=did)
+    return stored.key
 
-    safe_user = _sanitize_segment(user_id, "default_user")
-    prefix = doc_id or uuid.uuid4().hex[:12]
-    user_dir = get_upload_dir() / safe_user
-    user_dir.mkdir(parents=True, exist_ok=True)
 
-    file_path = user_dir / f"{prefix}_{safe_name}"
-    file_path.write_bytes(content)
-
-    return str(file_path)
+def delete_stored_object(storage_key: str) -> None:
+    if not storage_key:
+        return
+    get_object_storage().delete_object(storage_key)
 
 
 def delete_document_file(file_path: str) -> None:
-    if not file_path:
-        return
-    path = Path(file_path)
-    if path.exists() and path.is_file():
-        path.unlink()
+    delete_stored_object(file_path)
+
+
+def download_document_bytes(storage_key: str) -> bytes:
+    return get_object_storage().download_bytes(storage_key)
+
+
+def get_document_signed_url(storage_key: str, expires_in: int = 300) -> Optional[str]:
+    return get_object_storage().generate_signed_url(storage_key, expires_in=expires_in)
 
 
 def create_document_record(
@@ -56,102 +71,47 @@ def create_document_record(
     file_path: str,
     size_bytes: int,
     chunks: int,
+    storage_provider: str = "local",
+    mime_type: str = "application/octet-stream",
+    sha256: str = "",
+    status: str = "completed",
 ) -> Dict[str, object]:
-    uploaded_at = datetime.now(timezone.utc).isoformat()
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            INSERT INTO documents (id, user_id, filename, file_path, size_bytes, chunks, uploaded_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (doc_id, user_id, filename, file_path, size_bytes, chunks, uploaded_at),
+    with get_db_session() as session:
+        return DocumentRepository(session).create(
+            doc_id=doc_id,
+            user_id=user_id,
+            filename=filename,
+            storage_provider=storage_provider,
+            storage_key=file_path,
+            mime_type=mime_type,
+            size_bytes=size_bytes,
+            sha256=sha256,
+            chunks=chunks,
+            status=status,
         )
-        conn.commit()
-    finally:
-        conn.close()
-
-    return {
-        "id": doc_id,
-        "user_id": user_id,
-        "filename": filename,
-        "size": size_bytes,
-        "chunks": chunks,
-        "uploaded_at": uploaded_at,
-    }
 
 
-def list_documents_for_user(user_id: str) -> List[Dict[str, object]]:
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT id, user_id, filename, size_bytes, chunks, uploaded_at
-            FROM documents
-            WHERE user_id = ?
-            ORDER BY uploaded_at DESC
-            """,
-            (user_id,),
+def mark_document_completed(user_id: str, doc_id: str, chunks: int) -> Optional[Dict[str, object]]:
+    with get_db_session() as session:
+        return DocumentRepository(session).mark_completed(
+            user_id=user_id, doc_id=doc_id, chunks=chunks
         )
-        rows = cursor.fetchall()
-    finally:
-        conn.close()
 
-    return [
-        {
-            "id": row[0],
-            "user_id": row[1],
-            "filename": row[2],
-            "size": row[3],
-            "chunks": row[4],
-            "uploaded_at": row[5],
-        }
-        for row in rows
-    ]
+
+def list_documents_for_user(
+    user_id: str, limit: int = 50, offset: int = 0
+) -> List[Dict[str, object]]:
+    with get_db_session() as session:
+        return DocumentRepository(session).list_for_user(
+            user_id=user_id, limit=limit, offset=offset
+        )
 
 
 def get_document_record(user_id: str, doc_id: str) -> Optional[Dict[str, object]]:
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT id, user_id, filename, file_path, size_bytes, chunks, uploaded_at
-            FROM documents
-            WHERE id = ? AND user_id = ?
-            """,
-            (doc_id, user_id),
-        )
-        row = cursor.fetchone()
-    finally:
-        conn.close()
-
-    if not row:
-        return None
-
-    return {
-        "id": row[0],
-        "user_id": row[1],
-        "filename": row[2],
-        "file_path": row[3],
-        "size": row[4],
-        "chunks": row[5],
-        "uploaded_at": row[6],
-    }
+    with get_db_session() as session:
+        return DocumentRepository(session).get_for_user(user_id=user_id, doc_id=doc_id)
 
 
 def delete_document_record(user_id: str, doc_id: str) -> bool:
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "DELETE FROM documents WHERE id = ? AND user_id = ?",
-            (doc_id, user_id),
-        )
-        deleted = cursor.rowcount > 0
-        conn.commit()
-        return deleted
-    finally:
-        conn.close()
+    with get_db_session() as session:
+        return DocumentRepository(session).delete_for_user(user_id=user_id, doc_id=doc_id)

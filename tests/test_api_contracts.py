@@ -31,8 +31,13 @@ def test_root_and_health(client):
     assert body["status"] == "ok"
     assert body["database"] == "connected"
     assert body["storage"] == "connected"
+    assert body["checkpointer"] == "ready"
     assert "llm_configured" in body
     assert "tavily_configured" in body
+    # Ensure internal backend/vendor names are not leaked in public health payloads
+    assert "database_backend" not in body
+    assert "storage_provider" not in body
+    assert "checkpointer_healthy" not in body
 
     assert client.get("/health/live").json() == {"status": "alive"}
     assert client.get("/health/ready").status_code == 200

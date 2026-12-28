@@ -3,11 +3,13 @@ services:
     name: nexsus-ai
     runtime: python
     buildCommand: pip install -r requirements.txt
-    startCommand: sh -c "python -m alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    startCommand: sh -c "python -m alembic upgrade head && python start.py"
     healthCheckPath: /health/ready
     envVars:
       - key: PYTHONUNBUFFERED
         value: "1"
+      - key: ENVIRONMENT
+        value: "production"
       - key: STORAGE_PROVIDER
         value: "supabase"
       - key: CORS_ORIGINS

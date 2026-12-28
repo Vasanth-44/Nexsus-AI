@@ -6,9 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.agents.checkpointer import check_checkpointer_health, reset_checkpointer
-from app.core.logging import ObservabilityMiddleware, configure_logging
+from app.core.logging import ObservabilityMiddleware, configure_logging, redact_sensitive
 from app.core.security import RateLimitMiddleware, SecurityHeadersMiddleware
-from app.db.config import get_database_url, is_postgres_url
 from app.db.session import reset_engine
 from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
@@ -40,7 +39,7 @@ async def _lifespan(application: FastAPI):
 
 
 def create_app() -> FastAPI:
-    configure_logging()
+    logger = configure_logging()
     application = FastAPI(title="NEXUS AI", lifespan=_lifespan)
 
     application.add_middleware(SecurityHeadersMiddleware)
@@ -54,7 +53,11 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    init_db()
+    try:
+        init_db()
+    except Exception as exc:
+        logger.error("Application startup failed during database initialization: %s", redact_sensitive(str(exc)))
+        raise
 
     @application.exception_handler(LLMConfigurationError)
     async def llm_config_exception_handler(request: Request, exc: LLMConfigurationError):
@@ -86,13 +89,10 @@ def create_app() -> FastAPI:
 
     def _readiness_payload():
         db_ok = check_db_health()
-        db_backend = "postgresql" if is_postgres_url(get_database_url()) else "sqlite"
 
         storage_ok = False
-        storage_provider = "unconfigured"
         try:
             storage = get_object_storage()
-            storage_provider = storage.provider_name
             storage_ok = storage.health_check()
         except Exception:
             storage_ok = False
@@ -107,11 +107,8 @@ def create_app() -> FastAPI:
         payload = {
             "status": "ok" if ready else "degraded",
             "database": "connected" if db_ok else "error",
-            "database_backend": db_backend,
             "storage": "connected" if storage_ok else "error",
-            "storage_provider": storage_provider,
-            "checkpointer": cp_health["backend"],
-            "checkpointer_healthy": cp_health["healthy"],
+            "checkpointer": "ready" if cp_health["healthy"] else "error",
             "llm_configured": llm_configured,
             "tavily_configured": tavily_configured,
         }

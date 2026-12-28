@@ -9,7 +9,7 @@ services:
       - key: PYTHONUNBUFFERED
         value: "1"
       - key: STORAGE_PROVIDER
-        value: "r2"
+        value: "supabase"
       - key: CORS_ORIGINS
         value: "*"
       - key: GEMINI_MODEL
@@ -20,14 +20,12 @@ services:
         sync: false
       - key: DIRECT_DATABASE_URL
         sync: false
-      - key: R2_ACCOUNT_ID
+      - key: SUPABASE_URL
         sync: false
-      - key: R2_BUCKET_NAME
+      - key: SUPABASE_SECRET_KEY
         sync: false
-      - key: R2_ACCESS_KEY_ID
-        sync: false
-      - key: R2_SECRET_ACCESS_KEY
-        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: "nexus-documents"
       - key: GOOGLE_API_KEY
         sync: false
       - key: TAVILY_API_KEY

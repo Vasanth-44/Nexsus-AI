@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Literal, Optional
 import uuid
 
 from fastapi import (
@@ -7,6 +7,7 @@ from fastapi import (
     File,
     HTTPException,
     Query,
+    Response,
     UploadFile,
 )
 
@@ -20,10 +21,12 @@ from app.services.auth_service import (
 )
 from app.services.document_processor import validate_upload_bytes
 from app.services.document_store import (
+    compute_sha256,
     create_document_record,
     delete_document_record,
     delete_stored_object,
     download_document_bytes,
+    find_duplicate_document,
     get_document_record,
     get_document_signed_url,
     list_documents_for_user,
@@ -34,6 +37,7 @@ from app.services.rag_service import (
     process_document_bytes,
     remove_document_context,
 )
+from app.storage.base import StorageConfigurationError
 
 
 router = APIRouter(
@@ -70,6 +74,13 @@ async def upload_document(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    file_sha256 = compute_sha256(content)
+    if find_duplicate_document(effective_user_id, file_sha256):
+        raise HTTPException(
+            status_code=409,
+            detail="This document has already been uploaded.",
+        )
+
     doc_id = uuid.uuid4().hex
     storage_key = ""
 
@@ -82,7 +93,12 @@ async def upload_document(
             content_type=mime_type,
         )
         storage_key = stored.key
+    except StorageConfigurationError:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="File storage upload failed.")
 
+    try:
         create_document_record(
             doc_id=doc_id,
             user_id=effective_user_id,
@@ -126,11 +142,17 @@ async def upload_document(
 
     except ValueError as exc:
         delete_document_record(effective_user_id, doc_id)
-        delete_stored_object(storage_key)
+        try:
+            delete_stored_object(storage_key)
+        except Exception:
+            pass
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception:
         delete_document_record(effective_user_id, doc_id)
-        delete_stored_object(storage_key)
+        try:
+            delete_stored_object(storage_key)
+        except Exception:
+            pass
         raise HTTPException(status_code=500, detail="Document processing failed.")
 
 
@@ -138,6 +160,8 @@ async def upload_document(
 def download_user_document(
     user_id: str,
     doc_id: str,
+    mode: Literal["signed", "stream"] = Query(default="signed"),
+    expires_in: int = Query(default=300, ge=60, le=3600),
     current_user: AuthUser = Depends(get_current_user),
 ):
     effective_user_id = resolve_authorized_user_id(user_id, current_user)
@@ -146,17 +170,43 @@ def download_user_document(
         raise HTTPException(status_code=404, detail="Document not found.")
 
     storage_key = str(record["storage_key"])
-    signed_url = get_document_signed_url(storage_key, expires_in=300)
-    if signed_url:
-        return {
-            "id": doc_id,
-            "filename": record["filename"],
-            "signed_url": signed_url,
-            "expires_in": 300,
-        }
 
-    # Local fallback check verifies object exists cleanly
-    _ = download_document_bytes(storage_key)
+    if mode == "signed":
+        try:
+            signed_url = get_document_signed_url(storage_key, expires_in=expires_in)
+        except StorageConfigurationError:
+            raise
+        except Exception:
+            raise HTTPException(status_code=502, detail="Unable to generate signed download URL.")
+
+        if signed_url:
+            return {
+                "id": doc_id,
+                "filename": record["filename"],
+                "signed_url": signed_url,
+                "expires_in": expires_in,
+            }
+
+    try:
+        file_bytes = download_document_bytes(storage_key)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Stored file not found.")
+    except StorageConfigurationError:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Unable to download file from storage.")
+
+    if mode == "stream":
+        safe_filename = str(record["filename"]).replace('"', "")
+        return Response(
+            content=file_bytes,
+            media_type=str(record.get("mime_type") or "application/octet-stream"),
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_filename}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     return {
         "id": doc_id,
         "filename": record["filename"],

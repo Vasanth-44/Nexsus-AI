@@ -1,3 +1,4 @@
+import hashlib
 import re
 import uuid
 from pathlib import Path
@@ -110,6 +111,15 @@ def list_documents_for_user(
 def get_document_record(user_id: str, doc_id: str) -> Optional[Dict[str, object]]:
     with get_db_session() as session:
         return DocumentRepository(session).get_for_user(user_id=user_id, doc_id=doc_id)
+
+
+def compute_sha256(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def find_duplicate_document(user_id: str, sha256: str) -> Optional[Dict[str, object]]:
+    with get_db_session() as session:
+        return DocumentRepository(session).find_by_sha256(user_id=user_id, sha256=sha256)
 
 
 def delete_document_record(user_id: str, doc_id: str) -> bool:

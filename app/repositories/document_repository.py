@@ -165,3 +165,27 @@ class DocumentRepository:
         ).rowcount
         self.session.flush()
         return bool(deleted and deleted > 0)
+
+    def find_by_sha256(self, user_id: str, sha256: str) -> Optional[Dict[str, object]]:
+        if not sha256:
+            return None
+        row = self.session.scalar(
+            select(DocumentModel).where(
+                DocumentModel.user_id == user_id,
+                DocumentModel.sha256 == sha256,
+                DocumentModel.status == "completed",
+            )
+        )
+        if not row:
+            return None
+        return {
+            "id": row.id,
+            "user_id": row.user_id,
+            "filename": row.filename,
+            "storage_provider": row.storage_provider,
+            "size": row.size_bytes,
+            "sha256": row.sha256,
+            "chunks": row.chunks,
+            "status": row.status,
+            "uploaded_at": row.uploaded_at,
+        }

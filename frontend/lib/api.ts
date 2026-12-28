@@ -175,8 +175,9 @@ export async function askNexus(userId: string, message: string, threadId: string
   });
 }
 
-export async function listThreads() {
-  const response = await request<ThreadListResponse>("/nexus/threads", {
+export async function listThreads(query?: string) {
+  const qs = query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+  const response = await request<ThreadListResponse>(`/nexus/threads${qs}`, {
     method: "GET"
   });
   return response.threads;
@@ -189,12 +190,21 @@ export async function createThread(title?: string) {
   });
 }
 
-export async function renameThread(userId: string, threadId: string, title: string) {
+export async function renameThread(
+  userId: string,
+  threadId: string,
+  title?: string,
+  options?: { is_pinned?: boolean; is_archived?: boolean }
+) {
   return request<ThreadSummary>(
     `/nexus/history/${encodeURIComponent(userId)}/${encodeURIComponent(threadId)}`,
     {
       method: "PATCH",
-      body: JSON.stringify({ title })
+      body: JSON.stringify({
+        ...(title !== undefined ? { title } : {}),
+        ...(options?.is_pinned !== undefined ? { is_pinned: options.is_pinned } : {}),
+        ...(options?.is_archived !== undefined ? { is_archived: options.is_archived } : {})
+      })
     }
   );
 }

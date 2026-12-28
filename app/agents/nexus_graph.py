@@ -1,11 +1,11 @@
 from typing import Annotated, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
 from app.agents.career_agent import career_agent
+from app.agents.checkpointer import get_checkpointer
 from app.agents.learning_agent import learning_agent
 from app.agents.progress_agent import detect_progress_update, is_progress_message
 from app.agents.research_agent import research_agent
@@ -260,5 +260,9 @@ graph_builder.add_edge("roadmap", END)
 graph_builder.add_edge("learning", END)
 graph_builder.add_edge("career", END)
 
-checkpointer = InMemorySaver()
+def get_nexus_graph():
+    return graph_builder.compile(checkpointer=get_checkpointer())
+
+
+checkpointer = get_checkpointer()
 nexus_graph = graph_builder.compile(checkpointer=checkpointer)

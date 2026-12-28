@@ -47,6 +47,8 @@ export type ThreadSummary = {
   thread_id: string;
   user_id: string;
   title: string;
+  is_pinned?: boolean;
+  is_archived?: boolean;
   created_at: string;
   updated_at: string;
   message_count: number;

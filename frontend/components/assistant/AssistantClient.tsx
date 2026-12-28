@@ -8,7 +8,9 @@ import {
   MessageSquare,
   PanelLeft,
   Pencil,
+  Pin,
   Plus,
+  Search,
   Send,
   Sparkles,
   Trash2,
@@ -73,14 +75,15 @@ export function AssistantClient() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [threadSearch, setThreadSearch] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const loadThreads = useCallback(async () => {
+  const loadThreads = useCallback(async (searchTerm?: string) => {
     setThreadsLoading(true);
     try {
-      const items = await listThreads();
+      const items = await listThreads(searchTerm);
       setThreads(items);
     } catch {
       setThreads([]);
@@ -206,6 +209,28 @@ export function AssistantClient() {
     await loadHistory(selectedThreadId);
   };
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadThreads(threadSearch);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [loadThreads, threadSearch]);
+
+  const handleTogglePin = async (thread: ThreadSummary) => {
+    try {
+      await renameThread(userId, thread.thread_id, undefined, {
+        is_pinned: !thread.is_pinned
+      });
+      await loadThreads(threadSearch);
+    } catch {
+      showToast({
+        title: "Pin update failed",
+        description: "Unable to update conversation pin status.",
+        type: "error"
+      });
+    }
+  };
+
   const handleSaveRename = async (targetThreadId: string) => {
     const trimmed = renameDraft.trim();
     if (!trimmed) {
@@ -274,6 +299,17 @@ export function AssistantClient() {
         >
           New
         </Button>
+      </div>
+
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+        <input
+          value={threadSearch}
+          onChange={(e) => setThreadSearch(e.target.value)}
+          placeholder="Search conversations..."
+          aria-label="Search conversations"
+          className="h-8 w-full rounded-lg border border-border bg-background/70 pl-8 pr-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+        />
       </div>
 
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 app-scrollbar">
@@ -351,6 +387,18 @@ export function AssistantClient() {
                       </p>
                     </button>
                     <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePin(thread)}
+                        className={cn(
+                          "grid size-7 place-items-center rounded hover:bg-muted",
+                          thread.is_pinned ? "text-accent" : "text-muted-foreground hover:text-foreground"
+                        )}
+                        aria-label={thread.is_pinned ? `Unpin ${thread.title}` : `Pin ${thread.title}`}
+                        title={thread.is_pinned ? "Unpin" : "Pin"}
+                      >
+                        <Pin className="size-3.5" aria-hidden="true" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => {

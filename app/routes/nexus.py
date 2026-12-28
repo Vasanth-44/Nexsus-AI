@@ -1,9 +1,10 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import BaseModel, Field
 
+from app.agents.checkpointer import delete_thread_checkpoints
 from app.agents.nexus_graph import nexus_graph
 from app.services.auth_service import (
     AuthUser,
@@ -16,7 +17,7 @@ from app.services.conversation_store import (
     create_thread,
     get_thread_messages,
     list_threads,
-    rename_thread,
+    update_thread,
 )
 
 
@@ -25,7 +26,7 @@ router = APIRouter()
 
 class NexusRequest(BaseModel):
     user_id: Optional[str] = None
-    message: str = Field(..., min_length=1)
+    message: str = Field(..., min_length=1, max_length=16000)
     thread_id: str = "default"
 
 
@@ -53,6 +54,8 @@ class ThreadSummary(BaseModel):
     thread_id: str
     user_id: str
     title: str
+    is_pinned: bool = False
+    is_archived: bool = False
     created_at: str
     updated_at: str
     message_count: int
@@ -70,7 +73,9 @@ class CreateThreadRequest(BaseModel):
 
 
 class RenameThreadRequest(BaseModel):
-    title: str = Field(..., min_length=1, max_length=120)
+    title: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    is_pinned: Optional[bool] = None
+    is_archived: Optional[bool] = None
 
 
 def _hydrate_prior_messages(user_id: str, thread_id: str) -> List[BaseMessage]:
@@ -145,10 +150,22 @@ def ask_nexus(
 
 
 @router.get("/threads", response_model=ThreadListResponse)
-def get_threads(current_user: AuthUser = Depends(get_current_user)):
+def get_threads(
+    q: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: AuthUser = Depends(get_current_user),
+):
     return {
         "user_id": current_user.id,
-        "threads": list_threads(current_user.id),
+        "threads": list_threads(
+            current_user.id,
+            query=q,
+            include_archived=include_archived,
+            limit=limit,
+            offset=offset,
+        ),
     }
 
 
@@ -168,13 +185,17 @@ def create_new_thread(
 def get_nexus_history(
     user_id: str,
     thread_id: str,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: AuthUser = Depends(get_current_user),
 ):
     effective_user_id = resolve_authorized_user_id(user_id, current_user)
     return {
         "user_id": effective_user_id,
         "thread_id": thread_id,
-        "messages": get_thread_messages(effective_user_id, thread_id),
+        "messages": get_thread_messages(
+            effective_user_id, thread_id, limit=limit, offset=offset
+        ),
     }
 
 
@@ -187,7 +208,13 @@ def rename_nexus_thread(
 ):
     effective_user_id = resolve_authorized_user_id(user_id, current_user)
     try:
-        updated = rename_thread(effective_user_id, thread_id, request.title)
+        updated = update_thread(
+            effective_user_id,
+            thread_id,
+            title=request.title,
+            is_pinned=request.is_pinned,
+            is_archived=request.is_archived,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
@@ -204,6 +231,7 @@ def delete_nexus_history(
 ):
     effective_user_id = resolve_authorized_user_id(user_id, current_user)
     deleted = clear_thread_messages(effective_user_id, thread_id)
+    delete_thread_checkpoints(f"{effective_user_id}:{thread_id}")
     return {
         "message": "Conversation history cleared.",
         "deleted": deleted,

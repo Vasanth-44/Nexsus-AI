@@ -1,87 +1,37 @@
-# NEXUS AI — Engineering Report
+# NEXUS AI — Cloud-Native Upgrade Engineering Report
 
-**Last Updated:** 2026-12-25  
-**Repository:** `Vasanth-44/Nexsus-AI` (`main`)
-
----
-
-## 1. Completed Work & Bugs Fixed
-
-### Phase 1 & 2 — Repository Audit, Lazy Gemini Initialization & Pytest Suite
-- **Lazy LLM Initialization (`app/services/llm.py`, `app/agents/career_analyzer.py`, `app/agents/nodes.py`):**
-  - Replaced eager module-level `ChatGoogleGenerativeAI(...)` instantiation with `get_llm()`, `get_structured_llm()`, and lazy proxies (`llm`, `structured_llm`).
-  - Importing `app.main` and running unit tests no longer require `GOOGLE_API_KEY` at import time.
-  - Added `LLMConfigurationError` handled globally in `app/main.py` as HTTP `503` without exposing credentials.
-  - Made Gemini model configurable via `GEMINI_MODEL` (default `gemini-1.5-flash`).
-- **Pytest Configuration & Route Assertion (`pytest.ini`, `tests/test_api_contracts.py`):**
-  - Added `pytest.ini` (`testpaths = tests`) to exclude legacy top-level scripts.
-  - Fixed `test_single_nexus_router_registration` to inspect `app.openapi()["paths"]` and recursively walk FastAPI `0.165.0` `_IncludedRouter` / `APIRoute` entries.
-
-### Phase 3 — Authentication & User Isolation
-- **Auth Service & Routes (`app/services/auth_service.py`, `app/routes/auth.py`, `app/services/database.py`):**
-  - Added `users` SQLite table.
-  - Implemented `bcrypt` password hashing (with SHA-256 pre-hashing to safely support passwords >72 bytes on `bcrypt 5.1.0`) and HS256 JWT creation/verification via `python-jose`.
-  - Added `POST /auth/register`, `POST /auth/login`, and `GET /auth/me`.
-- **Protected Endpoints & Cross-User Isolation (`app/routes/*.py`):**
-  - Added `Depends(get_current_user)` and `resolve_authorized_user_id` to `/nexus/*`, `/progress/*`, `/documents/*`, `/career/*`, and `/roadmap/*`.
-  - Missing/invalid/expired tokens return `401 Unauthorized`; mismatched `user_id` parameters return `403 Forbidden`.
-
-### Phase 4 — Multi-Thread Conversation Management
-- **Backend Threads (`app/services/conversation_store.py`, `app/routes/nexus.py`, `app/services/database.py`):**
-  - Added `conversation_threads` SQLite table and legacy thread backfilling so existing `conversation_messages` are preserved.
-  - Added `GET /nexus/threads`, `POST /nexus/threads`, and `PATCH /nexus/history/{user_id}/{thread_id}` alongside existing history GET/DELETE endpoints.
-- **Frontend Threads UI (`frontend/components/assistant/AssistantClient.tsx`):**
-  - Added responsive conversation sidebar (desktop panel + mobile slide-over drawer), thread creation, thread switching, inline renaming, deletion confirmation, timestamps, message counts, agent badges, and empty states.
-
-### Phase 5 — Structured AI Roadmap Experience
-- **Backend (`app/models/schemas.py`, `app/agents/nodes.py`, `app/services/roadmap_store.py`, `app/routes/roadmap.py`):**
-  - Enriched `Roadmap` / `NexusResponse` with structured `phases` (`duration`, `description`, `resources`, `milestones`) while preserving `skill_gaps`, `roadmap`, `projects`, and `next_steps`.
-  - Added `roadmaps` SQLite table and endpoints: `POST /roadmap`, `GET /roadmap`, `GET /roadmap/{roadmap_id}`, `PATCH /roadmap/{roadmap_id}/milestones/{milestone_id}` (auto-syncing milestone progress to `skills`), and `DELETE /roadmap/{roadmap_id}`.
-- **Frontend (`frontend/components/roadmap/RoadmapClient.tsx`):**
-  - Built 3-step roadmap wizard (Goal -> Skills & Experience -> Schedule & Duration), saved roadmap switcher, skill gap badges, phased milestone checklist with Progress sync, recommended resources, and one-click project tracking.
-
-### Phase 6 — LangGraph Multi-Agent Improvements
-- **Context & Resilience (`app/agents/nexus_graph.py`, `app/agents/roadmap_agent.py`, `app/agents/learning_agent.py`, `app/agents/career_agent.py`, `tools/web_search.py`):**
-  - Propagated `history = get_conversation_history(state)` to `roadmap_agent`, `learning_agent`, and `career_agent`.
-  - Gated `progress_node` with `is_progress_message` to skip unnecessary extra LLM calls on non-progress messages.
-  - Added keyword routing fallback in `router_node`, graceful error handling in specialist nodes, and error handling in `web_search` (re-raising `LLMConfigurationError` so missing keys return `503`).
-
-### Phase 7 & 8 — Frontend Integration & Code Cleanup
-- **Frontend Auth, Timeouts & UI (`frontend/components/auth/AuthProvider.tsx`, `frontend/app/login/page.tsx`, `frontend/app/register/page.tsx`, `frontend/lib/api.ts`, `frontend/components/layout/*`, `frontend/components/settings/SettingsClient.tsx`):**
-  - Implemented login/registration pages, session persistence, `AppShell` route protection, Bearer JWT headers, `AbortController` request timeouts, and `401` auto-logout handling.
-- **Dead Code Cleanup:**
-  - Verified no active references and removed legacy prototype files: `old_agent.py`, `agent/`, `app/agents/supervisor.py`, `app/agents/general_agent.py`, `app/agents/state.py`, `app/agents/research_graph.py`, `app/agents/test_graph.py`, `app/services/recommendations.py`, `test_agent.py`, `test_memory.py`, `test_router.py`, `tools/test_search.py`.
-
-### Phase 9 & 10 — Deployment Preparation
-- Updated `requirements.txt` (added `python-dotenv`, removed unused `passlib`).
-- Updated `render.yaml` with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, `healthCheckPath: /health`, `GEMINI_MODEL`, `JWT_SECRET_KEY` (`generateValue: true`), `NEXUS_DATA_DIR`, `CORS_ORIGINS`, and persistent disk notes (`/var/data`).
-- Confirmed `uuid_utils` (`0.20.0`, required by `langchain-core` / `langsmith`) DLL blocking is a Windows Application Control policy issue on local Windows environments and does not apply to Render Linux wheels.
-- Updated `.env.example` and `frontend/.env.example`.
+**Last Updated:** 2026-12-28
+**Branch:** `main`
 
 ---
 
-## 2. Verification Results (Observed)
+## Status Categories
 
-### Backend
-- `python -m py_compile ...`: **Passed** (exit code `0`, Python `3.13.15`).
-- `python -m pytest -q` (run without `GOOGLE_API_KEY` after all backend changes & cleanup):
-  - **24 passed in 8.30s** across:
-    - `tests/test_api_contracts.py` (7 passed)
-    - `tests/test_auth_and_security.py` (4 passed)
-    - `tests/test_nexus_graph.py` (5 passed)
-    - `tests/test_persistence_and_isolation.py` (3 passed)
-    - `tests/test_roadmap_and_failures.py` (5 passed)
+### COMPLETED AND VERIFIED
+1. **Repository & Live Render Audit:** Inspected all backend/frontend/storage code and live `https://nexsus-ai-7gcu.onrender.com` (`/`, `/health`, `/openapi.json` returning 200), documented in `ARCHITECTURE_AUDIT.md`.
+2. **Free-Tier Infrastructure Evaluation:** Verified official quotas for Neon Free, Cloudflare R2 Free, and Supabase Free in `INFRASTRUCTURE_COMPARISON.md` (Option B selected: **Neon + Cloudflare R2 + Render + Vercel**).
+3. **SQLAlchemy 2.x Schema & Alembic Migrations:** Implemented 10 relational + vector tables (`users`, `conversation_threads`, `conversation_messages`, `roadmaps`, `roadmap_milestones`, `user_progress`, `documents`, `document_chunks` with `vector(384)` + HNSW, `document_processing_jobs`, `audit_logs`) in `app/db/models.py`, `app/db/session.py`, `app/db/config.py`, and `alembic/versions/0001_initial_cloud_schema.py`. Verified `python -m alembic upgrade head` -> `downgrade base` -> `upgrade head`.
+4. **Provider-Independent Repositories & Abstractions:** Built `UserRepository`, `ConversationRepository`, `RoadmapRepository`, `ProgressRepository`, `DocumentRepository`, `PgVectorRepository` (`VectorRepository`), `AuditRepository`, and `ObjectStorageService` (`CloudflareR2StorageService` + `LocalObjectStorageService`).
+5. **Safe Data Migration Toolchain:** Built `scripts/export_data.py`, `scripts/import_data.py`, and `scripts/verify_migration.py` with SHA-256 verification and idempotent imports; verified end-to-end offline via `tests/test_export_backup.py`.
+6. **Durable LangGraph Checkpointing:** Added `app/agents/checkpointer.py` (`PostgresSaver` with `psycopg_pool` for PostgreSQL, `InMemorySaver` fallback for offline tests) and checkpoint cleanup on thread deletion.
+7. **Security Hardening & Observability:** Added structured JSON logging with `X-Correlation-ID` & secret redaction (`app/core/logging.py`), security headers & sliding-window rate limiting (`app/core/security.py`), upload magic-byte/UTF-8 & size validation (`MAX_UPLOAD_BYTES`), `audit_logs`, admin-secret-gated export (`app/routes/admin.py`, disabled by default), and separated `/health/live` vs `/health/ready`.
+8. **Frontend Thread Search & Pinning:** Added conversation search (`?q=`) and pin toggle UI in `AssistantClient.tsx` + `api.ts` + `types.ts`.
+9. **System Design & Operations Documentation:** Created `docs/system-design/` (C4 diagrams, ERD, 11 sequence diagrams, distributed systems runbook, 7 ADRs, interview guide), `MIGRATION_PLAN.md`, `MIGRATION_REPORT.md`, and updated `README.md`.
 
-### Frontend
-- `npm.cmd install` in `frontend/`: **Passed** (`393 packages` installed).
-- `npm.cmd run typecheck` (`tsc --noEmit`): **Passed** (0 errors).
-- `npm.cmd run lint` (`next lint`): **Passed** (`✔ No ESLint warnings or errors`).
-- `npm.cmd run build` (`next build`): **Passed** (`15/15` static routes compiled).
+### IMPLEMENTED BUT NOT VERIFIED (LIVE CLOUD)
+- **Live Neon PostgreSQL + `pgvector` Cutover:** Implemented and tested against SQLAlchemy + SQLite/fake embeddings + mocked boto3; `test_live_postgresql_pgvector_integration` requires `TEST_DATABASE_URL` pointing to a live Neon instance.
+- **Live Cloudflare R2 Upload/Presigned URL:** Tested against mocked `boto3` S3 client; live R2 verification requires your R2 bucket and credentials.
+
+### BLOCKED BY MANUAL ACTION
+- **Production Data Preservation & Render Cutover:** Render was intentionally **not redeployed** to protect any runtime data on `https://nexsus-ai-7gcu.onrender.com`. Requires user confirmation of Render data status, Neon `DATABASE_URL`/`DIRECT_DATABASE_URL`, and Cloudflare R2 credentials in Render.
+- **Vercel Deployment:** Requires Vercel project import (`frontend/` root) with `NEXT_PUBLIC_API_URL=https://nexsus-ai-7gcu.onrender.com`.
+
+### NOT IMPLEMENTED
+- **Async Background Worker Process:** Document processing runs synchronously per request (`status="processing"` -> `"completed"` in `document_processing_jobs`); a separate background worker queue was intentionally avoided on Render Free to stay within single-service free-tier constraints.
 
 ---
 
-## 3. Deployment Status & Manual Blockers
-
-- **Live Deployment Status:** **Not deployed / not verified live** in this environment (`render` and `vercel` CLIs are not installed locally, and no `.env`, `GOOGLE_API_KEY`, `TAVILY_API_KEY`, Render account, or Vercel account credentials are present).
-- **Live Gemini / Tavily API Verification:** Automated tests verified integration contracts with mocked LLM/Tavily responses; live calls with real `GOOGLE_API_KEY` and `TAVILY_API_KEY` must be executed by the user with valid keys.
-- **Persistent Disk on Render:** Setting `NEXUS_DATA_DIR=/var/data` requires attaching a Render Persistent Disk mounted at `/var/data` in the Render dashboard (paid Web Service plan).
+## Verification Summary (Latest Run)
+- **Alembic Migration Check:** `python -m alembic upgrade head && downgrade base && upgrade head` -> **Exit 0**.
+- **Backend Test Suite (`python -m pytest -q`):** **33 passed, 1 skipped** (`test_live_postgresql_pgvector_integration` skipped cleanly when `TEST_DATABASE_URL` is unset).
+- **Frontend Validation:** Verified after final frontend edit (see final output below).

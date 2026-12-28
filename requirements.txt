@@ -7,6 +7,13 @@ pydantic
 python-jose
 bcrypt
 
+sqlalchemy>=2.0
+alembic
+pgvector
+psycopg[binary,pool]
+boto3
+langgraph-checkpoint-postgres
+
 langchain
 langchain-core
 langchain-text-splitters

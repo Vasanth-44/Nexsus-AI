@@ -3,21 +3,38 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agents.checkpointer import reset_checkpointer
+from app.db.session import reset_engine
 from app.main import app
 from app.services.database import init_db
 from app.services.llm import reset_llm_cache
+from app.storage.factory import reset_object_storage_cache
 
 
 @pytest.fixture()
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data_dir = tmp_path / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DIRECT_DATABASE_URL", raising=False)
+    monkeypatch.delenv("STORAGE_PROVIDER", raising=False)
+    monkeypatch.delenv("R2_BUCKET_NAME", raising=False)
+    monkeypatch.delenv("R2_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("R2_SECRET_ACCESS_KEY", raising=False)
+    monkeypatch.delenv("R2_ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("R2_ENDPOINT_URL", raising=False)
+
     monkeypatch.setenv("NEXUS_DATA_DIR", str(data_dir))
     monkeypatch.setenv("NEXUS_DB_PATH", str(data_dir / "nexus.db"))
     monkeypatch.setenv("CHROMA_PERSIST_DIR", str(data_dir / "chroma_db"))
     monkeypatch.setenv("UPLOAD_DIR", str(data_dir / "uploads"))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-key-for-pytest-only")
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
+
     reset_llm_cache()
+    reset_object_storage_cache()
+    reset_checkpointer()
+    reset_engine()
     init_db()
     return data_dir
 
